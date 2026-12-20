@@ -95,9 +95,10 @@
             <button type="button" class="icon-btn" data-action="prev-month" aria-label="Previous month" title="Previous month">
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
             </button>
-            <button type="button" class="month-label" id="monthLabelBtn" data-action="this-month" title="Click to jump to current month">
-              December 2026
-            </button>
+            <label class="month-label-wrap" title="Pick any month & year">
+              <span class="month-label" id="monthLabelText">&mdash;</span>
+              <input type="month" id="monthCalendarInput" class="month-native-input" aria-label="Choose month and year" />
+            </label>
             <button type="button" class="icon-btn" data-action="next-month" aria-label="Next month" title="Next month">
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
             </button>
