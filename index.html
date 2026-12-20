@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.googleusercontent.com; font-src 'self'; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com wss://*.firebaseio.com https://www.gstatic.com; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self'; form-action 'self';" />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="theme-color" content="#2a1f17" id="themeColorMeta" />
+  <meta name="description" content="Pocketry — Your cheerful personal monthly & daily expense tracker. Track budget, remaining balance, and daily spending offline on your device." />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Pocketry" />
+
+  <title>Pocketry — Personal Budget & Expense Tracker</title>
+
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
+  <link rel="icon" type="image/svg+xml" href="icons/logo.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Desktop Sidebar -->
+    <aside class="sidebar" aria-label="Primary navigation">
+      <div class="brand">
+        <img src="icons/icon-192.png" alt="Pocketry" class="brand-logo" width="42" height="42" data-fallback-src="icons/logo.svg" />
+        <div class="brand-text">
+          <span class="brand-name">Pocketry</span>
+          <span class="brand-sub">Your daily pocket</span>
+        </div>
+      </div>
+
+      <button type="button" class="btn btn-primary btn-block sidebar-add" data-action="open-add">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        <span>Add Expense</span>
+      </button>
+
+      <nav class="side-nav">
+        <button type="button" class="nav-item active" data-view="home">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1z"/></svg>
+          <span>Overview</span>
+        </button>
+        <button type="button" class="nav-item" data-view="history">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M8 2v4M16 2v4M3 10h18M8 14h3M8 18h6"/></svg>
+          <span>Daily Log</span>
+        </button>
+        <button type="button" class="nav-item" data-view="insights">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>
+          <span>Insights</span>
+        </button>
+        <button type="button" class="nav-item" data-view="settings">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>Settings</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-account hidden" id="sidebarAccount">
+          <div class="account-avatar" id="sidebarAccountAvatar">U</div>
+          <div class="account-meta">
+            <strong id="sidebarAccountName">Account</strong>
+            <span id="sidebarAccountEmail"></span>
+          </div>
+          <button type="button" class="icon-btn sm" data-action="cloud-sign-out" title="Sign out" aria-label="Sign out">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          </button>
+        </div>
+        <button type="button" class="install-pill hidden" id="sidebarInstallBtn" data-action="install-app">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>
+          <span>Install App</span>
+        </button>
+        <div class="storage-badge" id="sidebarStorageBadge" title="All data is stored privately">
+          <span class="dot"></span>
+          <span id="sidebarStorageText">Local Storage Active</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Column -->
+    <div class="main-wrap">
+      <!-- Top Header -->
+      <header class="topbar">
+        <div class="topbar-brand">
+          <img src="icons/icon-192.png" alt="Pocketry" class="brand-logo sm" width="34" height="34" data-fallback-src="icons/logo.svg" />
+          <div>
+            <div class="topbar-title" id="pageTitle">Overview</div>
+            <div class="topbar-sub mobile-only">Pocketry</div>
+          </div>
+        </div>
+
+        <div class="topbar-controls">
+          <div class="month-picker" role="group" aria-label="Select month">
+            <button type="button" class="icon-btn" data-action="prev-month" aria-label="Previous month" title="Previous month">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+            </button>
+            <button type="button" class="month-label" id="monthLabelBtn" data-action="this-month" title="Click to jump to current month">
+              December 2026
+            </button>
+            <button type="button" class="icon-btn" data-action="next-month" aria-label="Next month" title="Next month">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+            </button>
+          </div>
+
+          <button type="button" class="icon-btn" id="privacyToggleBtn" data-action="toggle-privacy" aria-label="Hide or show amounts" title="Hide amounts">
+            <svg class="icon-eye-open" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>
+            <svg class="icon-eye-closed" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.94 10.94 0 0 1 12 20c-6.5 0-10-8-10-8a19.77 19.77 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c6.5 0 10 8 10 8a19.74 19.74 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><path d="m1 1 22 22"/></svg>
+          </button>
+
+          <button type="button" class="icon-btn" id="themeToggleBtn" data-action="toggle-theme" aria-label="Toggle dark mode" title="Toggle theme">
+            <svg class="icon-sun" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+            <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Install Prompt Banner (shown when browser supports install or dismissed state allows) -->
+      <div class="install-banner hidden" id="installBanner">
+        <div class="install-banner-left">
+          <img src="icons/icon-192.png" alt="" width="36" height="36" class="banner-icon" data-fallback-src="icons/logo.svg" />
+          <div>
+            <strong>Install Pocketry on this device</strong>
+            <span>Fast offline access right from your home screen or desktop.</span>
+          </div>
+        </div>
+        <div class="install-banner-actions">
+          <button type="button" class="btn btn-primary btn-sm" data-action="install-app">Install</button>
+          <button type="button" class="icon-btn sm" data-action="dismiss-install" aria-label="Dismiss">&times;</button>
+        </div>
+      </div>
+
+      <!-- Offline indicator -->
+      <div class="offline-pill hidden" id="offlinePill">
+        Offline mode — expenses are still saved safely on your device
+      </div>
+
+      <!-- Views Container -->
+      <main class="content" id="viewContainer">
+        <!-- HOME / OVERVIEW -->
+        <section class="view active" id="view-home" aria-label="Monthly Overview">
+          <div id="homeContent"></div>
+        </section>
+
+        <!-- DAILY LOG / HISTORY -->
+        <section class="view" id="view-history" aria-label="Daily Expense Log">
+          <div id="historyContent"></div>
+        </section>
+
+        <!-- INSIGHTS -->
+        <section class="view" id="view-insights" aria-label="Spending Insights">
+          <div id="insightsContent"></div>
+        </section>
+
+        <!-- SETTINGS -->
+        <section class="view" id="view-settings" aria-label="Settings and Backup">
+          <div id="settingsContent"></div>
+        </section>
+      </main>
+    </div>
+
+    <!-- Mobile Bottom Navigation -->
+    <nav class="bottom-nav" aria-label="Mobile navigation">
+      <button type="button" class="bnav-item active" data-view="home">
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1z"/></svg>
+        <span>Home</span>
+      </button>
+      <button type="button" class="bnav-item" data-view="history">
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M8 2v4M16 2v4M3 10h18M8 14h3M8 18h6"/></svg>
+        <span>Daily</span>
+      </button>
+      <button type="button" class="bnav-fab" data-action="open-add" aria-label="Add expense">
+        <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <button type="button" class="bnav-item" data-view="insights">
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>
+        <span>Insights</span>
+      </button>
+      <button type="button" class="bnav-item" data-view="settings">
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span>Settings</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Add / Edit Expense Modal -->
+  <div class="modal-backdrop hidden" id="expenseModal" role="dialog" aria-modal="true" aria-labelledby="expenseModalTitle">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <h2 id="expenseModalTitle">Add Expense</h2>
+        <button type="button" class="icon-btn" data-action="close-modal" aria-label="Close">&times;</button>
+      </div>
+      <form id="expenseForm" autocomplete="off">
+        <input type="hidden" id="expId" />
+
+        <div class="amount-input-wrap">
+          <span class="amount-currency" id="modalCurrency">₹</span>
+          <input type="number" id="expAmount" name="amount" inputmode="decimal" step="0.01" min="0.01" placeholder="0" required autofocus />
+        </div>
+
+        <div class="quick-amounts" aria-label="Quick amounts">
+          <button type="button" class="chip-btn" data-add-amount="20">+20</button>
+          <button type="button" class="chip-btn" data-add-amount="50">+50</button>
+          <button type="button" class="chip-btn" data-add-amount="100">+100</button>
+          <button type="button" class="chip-btn" data-add-amount="200">+200</button>
+          <button type="button" class="chip-btn" data-add-amount="500">+500</button>
+        </div>
+
+        <div class="form-group">
+          <label for="expPlace">Where did you spend? <span class="req">*</span></label>
+          <input type="text" id="expPlace" name="place" placeholder="e.g. Zomato, Metro, D-Mart, Chai tapri" list="placeSuggestions" maxlength="80" required />
+          <datalist id="placeSuggestions"></datalist>
+        </div>
+
+        <div class="form-group">
+          <label>Category <span class="req">*</span></label>
+          <div class="category-picker" id="categoryPicker" role="radiogroup" aria-label="Choose category"></div>
+          <input type="hidden" id="expCategory" required />
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="expDate">Date <span class="req">*</span></label>
+            <input type="date" id="expDate" name="date" required />
+          </div>
+          <div class="form-group">
+            <label for="expPayment">Paid via</label>
+            <select id="expPayment" name="payment">
+              <option value="UPI">UPI</option>
+              <option value="Cash">Cash</option>
+              <option value="Card">Card</option>
+              <option value="Bank">Bank Transfer</option>
+              <option value="Wallet">Wallet</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="expNote">Note <span class="muted">(optional)</span></label>
+          <input type="text" id="expNote" name="note" placeholder="Extra details, e.g. dinner with friends" maxlength="160" />
+        </div>
+
+        <div class="modal-actions">
+          <button type="button" class="btn btn-danger-ghost hidden" id="deleteExpenseBtn" data-action="delete-editing">Delete</button>
+          <div class="modal-actions-right">
+            <button type="button" class="btn btn-ghost" data-action="close-modal">Cancel</button>
+            <button type="submit" class="btn btn-primary" id="saveExpenseBtn">Save Expense</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Add Custom Category Modal -->
+  <div class="modal-backdrop hidden" id="categoryModal" role="dialog" aria-modal="true" aria-labelledby="catModalTitle">
+    <div class="modal-sheet modal-sm">
+      <div class="modal-head">
+        <h2 id="catModalTitle">New Category</h2>
+        <button type="button" class="icon-btn" data-action="close-cat-modal" aria-label="Close">&times;</button>
+      </div>
+      <form id="categoryForm" autocomplete="off">
+        <div class="form-group">
+          <label for="catName">Category name</label>
+          <input type="text" id="catName" placeholder="e.g. Gym, Pets, Fuel" maxlength="24" required />
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="catEmoji">Icon emoji</label>
+            <input type="text" id="catEmoji" value="🏷️" maxlength="4" required />
+          </div>
+          <div class="form-group">
+            <label for="catColor">Color</label>
+            <input type="color" id="catColor" value="#0d9488" />
+          </div>
+        </div>
+        <div class="emoji-suggestions" id="emojiSuggestions"></div>
+        <div class="modal-actions">
+          <div></div>
+          <div class="modal-actions-right">
+            <button type="button" class="btn btn-ghost" data-action="close-cat-modal">Cancel</button>
+            <button type="submit" class="btn btn-primary">Add Category</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Quick Monthly Budget Modal -->
+  <div class="modal-backdrop hidden" id="budgetModal" role="dialog" aria-modal="true" aria-labelledby="budgetModalTitle">
+    <div class="modal-sheet modal-sm">
+      <div class="modal-head">
+        <h2 id="budgetModalTitle">Monthly Spending Limit</h2>
+        <button type="button" class="icon-btn" data-action="close-budget-modal" aria-label="Close">&times;</button>
+      </div>
+      <form id="budgetForm" autocomplete="off">
+        <p class="muted" style="margin:0 0 12px;font-size:0.86rem">
+          Set how much you plan to spend this month — Pocketry will show your live remaining balance right on the Home screen.
+        </p>
+        <div class="amount-input-wrap">
+          <span class="amount-currency" id="budgetCurrency">₹</span>
+          <input type="number" id="quickBudgetInput" inputmode="decimal" step="100" min="0" placeholder="20000" required />
+        </div>
+        <div class="quick-amounts" aria-label="Quick budget presets">
+          <button type="button" class="chip-btn" data-set-budget="10000">₹10k</button>
+          <button type="button" class="chip-btn" data-set-budget="15000">₹15k</button>
+          <button type="button" class="chip-btn" data-set-budget="20000">₹20k</button>
+          <button type="button" class="chip-btn" data-set-budget="30000">₹30k</button>
+          <button type="button" class="chip-btn" data-set-budget="50000">₹50k</button>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-danger-ghost" data-action="clear-budget">Remove</button>
+          <div class="modal-actions-right">
+            <button type="button" class="btn btn-ghost" data-action="close-budget-modal">Cancel</button>
+            <button type="submit" class="btn btn-primary">Save Limit</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Custom In-App Confirm / Action Modal (replaces native browser prompts) -->
+  <div class="modal-backdrop hidden" id="confirmModal" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
+    <div class="modal-sheet modal-sm">
+      <div class="modal-head">
+        <h2 id="confirmModalTitle">Confirm</h2>
+        <button type="button" class="icon-btn" data-action="close-confirm-modal" aria-label="Close">&times;</button>
+      </div>
+      <p id="confirmModalMessage" class="muted" style="margin:0 0 14px;font-size:0.9rem;line-height:1.5"></p>
+      <div class="form-group hidden" id="confirmInputWrap">
+        <label for="confirmTextInput" id="confirmInputLabel">Type DELETE to confirm</label>
+        <input type="text" id="confirmTextInput" autocomplete="off" spellcheck="false" placeholder="DELETE" />
+      </div>
+      <div class="modal-actions">
+        <div id="confirmExtraLeft"></div>
+        <div class="modal-actions-right">
+          <button type="button" class="btn btn-ghost" id="confirmCancelBtn">Cancel</button>
+          <button type="button" class="btn btn-primary" id="confirmOkBtn">Confirm</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Multi-User Login / Sign Up Screen -->
+  <div class="auth-overlay hidden" id="authOverlay" role="dialog" aria-modal="true" aria-labelledby="authBrandTitle">
+    <div class="auth-card">
+      <button type="button" class="icon-btn auth-close hidden" id="authCloseBtn" data-action="close-auth" aria-label="Close">&times;</button>
+
+      <div class="auth-brand">
+        <img src="icons/icon-192.png" alt="Pocketry" class="brand-logo" width="52" height="52" data-fallback-src="icons/logo.svg" />
+        <h1 id="authBrandTitle">Pocketry</h1>
+        <p>Your private daily &amp; monthly expense tracker</p>
+      </div>
+
+      <div class="auth-tabs" role="tablist" aria-label="Account mode">
+        <button type="button" class="auth-tab active" data-auth-mode="login" role="tab" aria-selected="true">Log In</button>
+        <button type="button" class="auth-tab" data-auth-mode="signup" role="tab" aria-selected="false">Create Account</button>
+      </div>
+
+      <div class="auth-alert hidden" id="authAlert" role="alert"></div>
+
+      <!-- Login Form -->
+      <form id="loginForm" class="auth-form" autocomplete="on">
+        <div class="form-group">
+          <label for="loginEmail">Email</label>
+          <input type="email" id="loginEmail" name="email" placeholder="you@example.com" autocomplete="email" maxlength="120" required />
+        </div>
+        <div class="form-group">
+          <div class="label-row">
+            <label for="loginPassword">Password</label>
+            <button type="button" class="link-inline" data-action="auth-forgot">Forgot password?</button>
+          </div>
+          <div class="pw-wrap">
+            <input type="password" id="loginPassword" name="password" placeholder="Enter your password" autocomplete="current-password" minlength="6" maxlength="128" required />
+            <button type="button" class="pw-toggle" data-toggle-pw="loginPassword" aria-label="Show password">Show</button>
+          </div>
+        </div>
+        <button type="submit" class="btn btn-primary btn-block" id="loginSubmitBtn">Log In</button>
+      </form>
+
+      <!-- Sign Up Form -->
+      <form id="signupForm" class="auth-form hidden" autocomplete="on">
+        <div class="form-group">
+          <label for="signupName">Full Name</label>
+          <input type="text" id="signupName" name="name" placeholder="e.g. Aarav Sharma" autocomplete="name" maxlength="40" required />
+        </div>
+        <div class="form-group">
+          <label for="signupEmail">Email</label>
+          <input type="email" id="signupEmail" name="email" placeholder="you@example.com" autocomplete="email" maxlength="120" required />
+        </div>
+        <div class="form-group">
+          <label for="signupPassword">Password <span class="muted">(min 6 chars)</span></label>
+          <div class="pw-wrap">
+            <input type="password" id="signupPassword" name="password" placeholder="Create a strong password" autocomplete="new-password" minlength="6" maxlength="128" required />
+            <button type="button" class="pw-toggle" data-toggle-pw="signupPassword" aria-label="Show password">Show</button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="signupConfirm">Confirm Password</label>
+          <input type="password" id="signupConfirm" name="confirmPassword" placeholder="Re-enter password" autocomplete="new-password" minlength="6" maxlength="128" required />
+        </div>
+        <button type="submit" class="btn btn-primary btn-block" id="signupSubmitBtn">Create Private Account</button>
+      </form>
+
+      <div class="auth-divider"><span>or</span></div>
+
+      <button type="button" class="btn btn-google btn-block" data-action="cloud-sign-in" id="googleAuthBtn">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/>
+          <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"/>
+          <path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"/>
+          <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/>
+        </svg>
+        <span>Continue with Google</span>
+      </button>
+
+      <button type="button" class="btn btn-ghost btn-block auth-guest-btn" id="authGuestBtn" data-action="auth-continue-guest">
+        Continue Offline (This Device Only)
+      </button>
+
+      <div class="auth-privacy-note">
+        🔒 Every account is strictly isolated — nobody else can see your expenses.
+      </div>
+    </div>
+  </div>
+
+  <!-- Hidden file input for JSON restore -->
+  <input type="file" id="importFileInput" accept="application/json,.json" class="hidden" />
+
+  <!-- Toast Container -->
+  <div class="toast-wrap" id="toastWrap" aria-live="polite" aria-atomic="true"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
