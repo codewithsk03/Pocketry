@@ -66,11 +66,17 @@ import {
 } from './cloud.js';
 import { renderDailyBarChart, renderDonutChart } from './charts.js';
 
-const now = new Date();
+function getNow() {
+  return new Date();
+}
+
+const initialNow = getNow();
+let lastSeenDayISO = getTodayISO();
+
 const state = {
   view: 'home',
-  year: now.getFullYear(),
-  month: now.getMonth(), // 0-indexed
+  year: initialNow.getFullYear(),
+  month: initialNow.getMonth(), // 0-indexed
   expenses: [],
   categories: [...DEFAULT_CATEGORIES],
   settings: {
@@ -726,14 +732,15 @@ function renderHome() {
   const monthLabel = formatMonthLabel(state.year, state.month);
 
   // Today total (only relevant if viewing current month)
+  const liveNow = getNow();
   const todayISO = getTodayISO();
-  const isCurrentMonth = state.year === now.getFullYear() && state.month === now.getMonth();
+  const isCurrentMonth = state.year === liveNow.getFullYear() && state.month === liveNow.getMonth();
   const todayTotal = sumAmounts(state.expenses.filter((e) => e.date === todayISO));
   const daysInMonth = getDaysInMonth(state.year, state.month);
 
   // Average per day elapsed (or full month for past months)
-  const daysElapsed = isCurrentMonth ? Math.max(1, now.getDate()) : daysInMonth;
-  const daysRemaining = isCurrentMonth ? Math.max(1, daysInMonth - now.getDate() + 1) : 0;
+  const daysElapsed = isCurrentMonth ? Math.max(1, liveNow.getDate()) : daysInMonth;
+  const daysRemaining = isCurrentMonth ? Math.max(1, daysInMonth - liveNow.getDate() + 1) : 0;
   const avgPerDay = total / daysElapsed;
 
   // Highest spending day
@@ -1306,9 +1313,12 @@ function renderSettings() {
 }
 
 function render() {
-  // Header & month label
+  // Header & live month calendar picker
   $('#pageTitle').textContent = VIEW_TITLES[state.view] || 'Pocketry';
-  $('#monthLabelBtn').textContent = formatMonthLabel(state.year, state.month);
+  const monthTextEl = $('#monthLabelText');
+  if (monthTextEl) monthTextEl.textContent = formatMonthLabel(state.year, state.month);
+  const monthInput = $('#monthCalendarInput');
+  if (monthInput) monthInput.value = getMonthKey(state.year, state.month);
 
   // Active nav highlighting
   document.querySelectorAll('[data-view]').forEach((btn) => {
@@ -1400,7 +1410,8 @@ function openExpenseModal(editId = null) {
     $('#expenseModalTitle').textContent = 'Add Expense';
     $('#saveExpenseBtn').textContent = 'Save Expense';
     $('#expId').value = '';
-    const isCurrentMonth = state.year === now.getFullYear() && state.month === now.getMonth();
+    const liveNow = getNow();
+    const isCurrentMonth = state.year === liveNow.getFullYear() && state.month === liveNow.getMonth();
     $('#expDate').value = isCurrentMonth ? getTodayISO() : `${state.year}-${pad2(state.month + 1)}-01`;
     $('#expPayment').value = 'UPI';
     $('#deleteExpenseBtn').classList.add('hidden');
@@ -1890,12 +1901,14 @@ function bindEvents() {
       case 'next-month':
         changeMonth(1);
         break;
-      case 'this-month':
-        state.year = now.getFullYear();
-        state.month = now.getMonth();
+      case 'this-month': {
+        const liveNow = getNow();
+        state.year = liveNow.getFullYear();
+        state.month = liveNow.getMonth();
         state.filters.dayDate = '';
         render();
         break;
+      }
       case 'toggle-theme':
         state.settings.theme = state.settings.theme === 'dark' ? 'light' : 'dark';
         applyTheme(state.settings.theme);
@@ -2091,6 +2104,49 @@ function bindEvents() {
       btn.textContent = 'Create Private Account';
     }
   });
+
+  // Real-time month calendar picker
+  const monthInput = $('#monthCalendarInput');
+  monthInput?.addEventListener('change', (e) => {
+    const val = String(e.target.value || '');
+    const m = /^(\d{4})-(\d{2})$/.exec(val);
+    if (!m) return;
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    if (y >= 1970 && y <= 2100 && mo >= 1 && mo <= 12) {
+      state.year = y;
+      state.month = mo - 1;
+      state.filters.dayDate = '';
+      render();
+    }
+  });
+  monthInput?.addEventListener('click', () => {
+    try {
+      if (typeof monthInput.showPicker === 'function') monthInput.showPicker();
+    } catch {
+      // Native click fallback handles older browsers
+    }
+  });
+
+  // Automatic real-time date/month rollover when app stays open across midnight
+  const checkDateRollover = () => {
+    const todayNow = getTodayISO();
+    if (todayNow !== lastSeenDayISO) {
+      const [prevY, prevM] = lastSeenDayISO.split('-').map(Number);
+      const wasViewingCurrent = state.year === prevY && state.month === prevM - 1;
+      lastSeenDayISO = todayNow;
+      if (wasViewingCurrent) {
+        const liveNow = getNow();
+        state.year = liveNow.getFullYear();
+        state.month = liveNow.getMonth();
+      }
+      render();
+    }
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') checkDateRollover();
+  });
+  setInterval(checkDateRollover, 60000);
 
   // Import file input
   $('#importFileInput')?.addEventListener('change', async (e) => {
