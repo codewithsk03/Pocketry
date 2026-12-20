@@ -1,0 +1,270 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — Pocketry Personal Expense Tracker
+// ===============================================================
+//
+// Ownership Model:
+//   - All user data is strictly isolated by path under /users/{userId}/...
+//   - No parent /users/{userId} document is required or exposed.
+//   - No `uid` field is stored inside subcollection documents.
+//   - No roles, shared workspaces, or public profiles exist.
+//
+// Collection: /users/{userId}/expenses/{expenseId}
+// Document ID: ^[a-zA-Z0-9_-]{1,80}$ (enforced on create & update)
+// Exact Fields (all required; no extra fields permitted):
+//   - amount: number (int|float), > 0 && <= 1000000000
+//   - place: string, length 1..80, non-whitespace
+//   - category: string, matches ^[a-zA-Z0-9_-]{1,80}$
+//   - date: string, matches ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$
+//     (Note: regex validates ISO date format and month/day bounds only,
+//      not exact calendar/leap-year validity such as Feb 30.)
+//   - payment: string, enum ['UPI', 'Cash', 'Card', 'Bank', 'Wallet']
+//   - note: string, length 0..160
+//   - createdAt: number (int|float), > 0 && <= 9007199254740991 (IMMUTABLE on update)
+//   - updatedAt: number (int|float), > 0 && <= 9007199254740991
+//
+// Collection: /users/{userId}/categories/{categoryId}
+// Document ID: ^[a-zA-Z0-9_-]{1,80}$ (enforced on create & update)
+// Exact Fields (all required; no extra fields permitted):
+//   - name: string, length 1..24, non-whitespace
+//   - emoji: string, length 1..8, non-whitespace
+//   - color: string, matches ^#[0-9a-fA-F]{6}$
+//   - order: number (int|float), >= 0 && <= 10000
+//
+// Collection: /users/{userId}/meta/{docId}
+// Document ID: strictly 'settings' only (delete denied; all other docIds denied)
+// Exact Fields (all required; no extra fields permitted):
+//   - currency: string, enum ['₹', '$', '€', '£', 'AED']
+//   - monthlyBudget: number (int|float), >= 0 && <= 1000000000
+//   - theme: string, enum ['light', 'dark']
+//   - lastBackupAt: null OR string (length 0..40)
+//   - installDismissed: bool
+//   - hideAmounts: bool
+//   - updatedAt: number (int|float), > 0 && <= 9007199254740991
+//
+// Note on numeric timestamps:
+//   Pocketry stores client epoch milliseconds (number) for offline/import
+//   compatibility rather than Firestore Timestamp values. createdAt is
+//   protected as immutable on update, and both createdAt/updatedAt are
+//   bounded to finite JS-safe positive numbers (<= 9007199254740991) to
+//   reject NaN, Infinity, and negative values.
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request comes from an authenticated user
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns the path under /users/{userId}
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Included for standard helper parity (documents use path-based ownership)
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    // Validate required fields exist on a map
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    // Validate no extraneous fields exist on a map
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    // Enforce exact schema keys (all required, no extras)
+    function hasExactFields(data, fields) {
+      return hasRequiredFields(data, fields) &&
+        hasOnlyAllowedFields(data, fields);
+    }
+
+    // Ensure specified immutable fields were not modified on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate safe document/reference ID (1..80 chars, alphanumeric, underscore, hyphen)
+    function isValidId(id) {
+      return id is string && id.matches('^[a-zA-Z0-9_-]{1,80}$');
+    }
+
+    // Strict finite numeric check (accepts int or float; rejects strings, bools, NaN, Infinity)
+    function isFiniteNumber(value) {
+      return (value is int || value is float) &&
+        value >= -9007199254740991 &&
+        value <= 9007199254740991;
+    }
+
+    // Validate epoch millisecond timestamp (> 0 and finite JS-safe integer/float bound)
+    function isValidEpochMs(value) {
+      return (value is int || value is float) &&
+        value > 0 &&
+        value <= 9007199254740991;
+    }
+
+    // Validate bounded non-empty string (rejects whitespace-only values)
+    function isValidNonEmptyString(value, maxLen) {
+      return value is string &&
+        value.size() >= 1 &&
+        value.size() <= maxLen &&
+        value.trim().size() >= 1;
+    }
+
+    // Validate YYYY-MM-DD date string with month (01..12) and day (01..31) bounds
+    // Note: format & range check only; does not reject e.g. 2026-02-30.
+    function isValidDateString(dateStr) {
+      return dateStr is string &&
+        dateStr.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+    }
+
+    // Validate 6-digit hex color string (#RRGGBB)
+    function isValidHexColor(color) {
+      return color is string &&
+        color.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    // ===============================================================
+    // Domain Validators (called in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidExpense(data) {
+      return hasExactFields(data, [
+          'amount',
+          'place',
+          'category',
+          'date',
+          'payment',
+          'note',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isFiniteNumber(data.amount) &&
+        data.amount > 0 &&
+        data.amount <= 1000000000 &&
+        isValidNonEmptyString(data.place, 80) &&
+        isValidId(data.category) &&
+        isValidDateString(data.date) &&
+        data.payment is string &&
+        data.payment in ['UPI', 'Cash', 'Card', 'Bank', 'Wallet'] &&
+        data.note is string &&
+        data.note.size() <= 160 &&
+        isValidEpochMs(data.createdAt) &&
+        isValidEpochMs(data.updatedAt);
+    }
+
+    function isValidCategory(data) {
+      return hasExactFields(data, [
+          'name',
+          'emoji',
+          'color',
+          'order'
+        ]) &&
+        isValidNonEmptyString(data.name, 24) &&
+        isValidNonEmptyString(data.emoji, 8) &&
+        isValidHexColor(data.color) &&
+        isFiniteNumber(data.order) &&
+        data.order >= 0 &&
+        data.order <= 10000;
+    }
+
+    function isValidSettings(data) {
+      return hasExactFields(data, [
+          'currency',
+          'monthlyBudget',
+          'theme',
+          'lastBackupAt',
+          'installDismissed',
+          'hideAmounts',
+          'updatedAt'
+        ]) &&
+        data.currency is string &&
+        data.currency in ['₹', '$', '€', '£', 'AED'] &&
+        isFiniteNumber(data.monthlyBudget) &&
+        data.monthlyBudget >= 0 &&
+        data.monthlyBudget <= 1000000000 &&
+        data.theme is string &&
+        data.theme in ['light', 'dark'] &&
+        (data.lastBackupAt == null ||
+          (data.lastBackupAt is string && data.lastBackupAt.size() <= 40)) &&
+        data.installDismissed is bool &&
+        data.hideAmounts is bool &&
+        isValidEpochMs(data.updatedAt);
+    }
+
+    // ===============================================================
+    // Per-User Collections
+    // ===============================================================
+
+    match /users/{userId} {
+
+      // Expenses: /users/{userId}/expenses/{expenseId}
+      match /expenses/{expenseId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidId(expenseId) &&
+          uidUnchanged() &&
+          isValidExpense(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidId(expenseId) &&
+          uidNotModified() &&
+          isValidExpense(request.resource.data) &&
+          areImmutableFieldsUnchanged(['createdAt']) &&
+          request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if isOwner(userId);
+      }
+
+      // Categories: /users/{userId}/categories/{categoryId}
+      match /categories/{categoryId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidId(categoryId) &&
+          uidUnchanged() &&
+          isValidCategory(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidId(categoryId) &&
+          uidNotModified() &&
+          isValidCategory(request.resource.data);
+        allow delete: if isOwner(userId);
+      }
+
+      // Settings singleton: /users/{userId}/meta/settings only
+      match /meta/{docId} {
+        allow read: if isOwner(userId) && docId == 'settings';
+        allow create: if isOwner(userId) &&
+          docId == 'settings' &&
+          uidUnchanged() &&
+          isValidSettings(request.resource.data);
+        allow update: if isOwner(userId) &&
+          docId == 'settings' &&
+          uidNotModified() &&
+          isValidSettings(request.resource.data);
+        allow delete: if false;
+      }
+    }
+
+    // ===============================================================
+    // Default Deny Everything Else
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
