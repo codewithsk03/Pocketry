@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none" role="img" aria-label="Pocketry Logo">
+  <rect width="128" height="128" rx="30" fill="#2A1F17"/>
+  <path d="M40 37h36M40 53h36M40 37c12 0 19 6.2 19 16s-7 16-19 16h-2l26 25" stroke="#FAF6EE" stroke-width="10" stroke-linecap="square" stroke-linejoin="miter"/>
+  <circle cx="91" cy="40" r="6" fill="#CFA75E"/>
+</svg>
