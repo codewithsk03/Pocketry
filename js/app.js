@@ -714,8 +714,8 @@ function renderCategoryBars(breakdown, total) {
 
 function getGreetingBase() {
   const hr = new Date().getHours();
-  if (hr < 12) return 'Good morning';
-  if (hr < 17) return 'Good afternoon';
+  if (hr >= 5 && hr < 12) return 'Good morning';
+  if (hr >= 12 && hr < 17) return 'Good afternoon';
   return 'Good evening';
 }
 
@@ -859,7 +859,7 @@ function renderHome() {
     <div class="stack">
       <div class="greeting-row">
         <div>
-          <h2 class="greeting-title">${escapeHtml(getGreeting())} ✨</h2>
+          <h2 class="greeting-title">${escapeHtml(getGreeting())}</h2>
           <p class="greeting-sub">${escapeHtml(moodLine)}</p>
         </div>
       </div>
