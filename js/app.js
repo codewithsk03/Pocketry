@@ -72,6 +72,7 @@ function getNow() {
 
 const initialNow = getNow();
 let lastSeenDayISO = getTodayISO();
+let lastSeenGreeting = getGreetingBase();
 
 const state = {
   view: 'home',
@@ -711,9 +712,15 @@ function renderCategoryBars(breakdown, total) {
     .join('');
 }
 
-function getGreeting() {
+function getGreetingBase() {
   const hr = new Date().getHours();
-  const base = hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening';
+  if (hr < 12) return 'Good morning';
+  if (hr < 17) return 'Good afternoon';
+  return 'Good evening';
+}
+
+function getGreeting() {
+  const base = getGreetingBase();
   const name = state.cloud.user?.displayName;
   if (name) {
     const first = sanitizeString(name.split(' ')[0], 20);
@@ -2128,9 +2135,11 @@ function bindEvents() {
     }
   });
 
-  // Automatic real-time date/month rollover when app stays open across midnight
+  // Automatic real-time date/month/greeting rollover when app stays open across hours or midnight
   const checkDateRollover = () => {
     const todayNow = getTodayISO();
+    const greetNow = getGreetingBase();
+    let needsRender = false;
     if (todayNow !== lastSeenDayISO) {
       const [prevY, prevM] = lastSeenDayISO.split('-').map(Number);
       const wasViewingCurrent = state.year === prevY && state.month === prevM - 1;
@@ -2140,12 +2149,18 @@ function bindEvents() {
         state.year = liveNow.getFullYear();
         state.month = liveNow.getMonth();
       }
-      render();
+      needsRender = true;
     }
+    if (greetNow !== lastSeenGreeting) {
+      lastSeenGreeting = greetNow;
+      needsRender = true;
+    }
+    if (needsRender) render();
   };
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') checkDateRollover();
   });
+  window.addEventListener('focus', checkDateRollover);
   setInterval(checkDateRollover, 60000);
 
   // Import file input
