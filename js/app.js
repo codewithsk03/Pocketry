@@ -1,0 +1,2237 @@
+import {
+  buildDemoExpenses,
+  CURRENCIES,
+  DEFAULT_CATEGORIES,
+  downloadTextFile,
+  EMOJI_SUGGESTIONS,
+  escapeHtml,
+  expensesToCSV,
+  formatDateHeading,
+  formatMoney,
+  formatMonthLabel,
+  getDaysInMonth,
+  getMonthKey,
+  getTodayISO,
+  MAX_IMPORT_BYTES,
+  MAX_IMPORT_CATEGORIES,
+  MAX_IMPORT_EXPENSES,
+  pad2,
+  safeJsonParse,
+  sanitizeAmount,
+  sanitizeCategory,
+  sanitizeColor,
+  sanitizeDate,
+  sanitizeExpense,
+  sanitizePayment,
+  sanitizeSettings,
+  sanitizeString,
+  uid,
+} from './state.js';
+import {
+  clearAllExpensesOnly,
+  clearScopeData,
+  deleteCategoryById,
+  deleteExpenseById,
+  getStorageEstimate,
+  loadAllData,
+  mirrorToFallback,
+  peekGuestExpenseCount,
+  readGuestExpensesForMigration,
+  replaceAllData,
+  requestPersistentStorage,
+  saveCategory,
+  saveExpense,
+  saveExpensesBulk,
+  saveSettings,
+  setActiveScope,
+} from './db.js';
+import {
+  clearCloudExpenses,
+  friendlyAuthError,
+  initCloud,
+  isCloudConfigured,
+  pushCategory,
+  pushExpense,
+  pushExpensesBatch,
+  pushSettings,
+  removeCategory,
+  removeExpense,
+  replaceCloudData,
+  sendPasswordReset,
+  signInWithEmail,
+  signInWithGoogle,
+  signOutCloud,
+  signUpWithEmail,
+  syncOwnScopeToCloud,
+} from './cloud.js';
+import { renderDailyBarChart, renderDonutChart } from './charts.js';
+
+const now = new Date();
+const state = {
+  view: 'home',
+  year: now.getFullYear(),
+  month: now.getMonth(), // 0-indexed
+  expenses: [],
+  categories: [...DEFAULT_CATEGORIES],
+  settings: {
+    currency: '₹',
+    monthlyBudget: 0,
+    theme: 'light',
+    lastBackupAt: null,
+    installDismissed: false,
+    hideAmounts: false,
+  },
+  filters: {
+    query: '',
+    category: 'all',
+    payment: 'all',
+    sort: 'newest',
+    dayDate: '',
+  },
+  storage: {
+    persisted: false,
+    usage: 0,
+    quota: 0,
+    usingFallback: false,
+  },
+  cloud: {
+    status: 'unconfigured', // unconfigured | connecting | signed_out | syncing | synced | offline | error
+    user: null,
+    message: '',
+    guestMode: false,
+    guestPendingCount: 0,
+  },
+  deferredInstallPrompt: null,
+  lastDeleted: null,
+};
+
+const VIEW_TITLES = {
+  home: 'Overview',
+  history: 'Daily Log',
+  insights: 'Insights',
+  settings: 'Settings & Backup',
+};
+
+const $ = (sel) => document.querySelector(sel);
+
+function getCategoryMap() {
+  return new Map(state.categories.map((c) => [c.id, c]));
+}
+
+function getCategory(id) {
+  return getCategoryMap().get(id) || { id: 'other', name: 'Other', emoji: '📦', color: '#64748b' };
+}
+
+function getMonthExpenses(year = state.year, month = state.month) {
+  const key = getMonthKey(year, month);
+  return state.expenses.filter((e) => e.date && e.date.startsWith(key));
+}
+
+function getPrevMonthExpenses() {
+  const d = new Date(state.year, state.month - 1, 1);
+  return getMonthExpenses(d.getFullYear(), d.getMonth());
+}
+
+function sumAmounts(list) {
+  return list.reduce((acc, e) => acc + (Number(e.amount) || 0), 0);
+}
+
+function groupByDate(list) {
+  const map = new Map();
+  for (const e of list) {
+    if (!map.has(e.date)) map.set(e.date, []);
+    map.get(e.date).push(e);
+  }
+  const dates = [...map.keys()].sort((a, b) => b.localeCompare(a));
+  return dates.map((date) => {
+    const items = map.get(date).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    return { date, items, total: sumAmounts(items) };
+  });
+}
+
+function buildCategoryBreakdown(list) {
+  const totals = new Map();
+  for (const e of list) {
+    const prev = totals.get(e.category) || { total: 0, count: 0 };
+    prev.total += Number(e.amount) || 0;
+    prev.count += 1;
+    totals.set(e.category, prev);
+  }
+  return [...totals.entries()]
+    .map(([id, info]) => {
+      const cat = getCategory(id);
+      return { ...cat, total: info.total, count: info.count };
+    })
+    .sort((a, b) => b.total - a.total);
+}
+
+function buildDailySeries(list) {
+  const daysInMonth = getDaysInMonth(state.year, state.month);
+  const byDay = new Map();
+  for (const e of list) {
+    const dayNum = Number(e.date.split('-')[2]);
+    byDay.set(dayNum, (byDay.get(dayNum) || 0) + (Number(e.amount) || 0));
+  }
+  const todayISO = getTodayISO();
+  const series = [];
+  for (let d = 1; d <= daysInMonth; d++) {
+    const iso = `${state.year}-${pad2(state.month + 1)}-${pad2(d)}`;
+    series.push({
+      day: d,
+      date: iso,
+      total: byDay.get(d) || 0,
+      isToday: iso === todayISO,
+    });
+  }
+  return series;
+}
+
+function buildTopPlaces(list, limit = 8) {
+  const map = new Map();
+  for (const e of list) {
+    const key = (e.place || 'Unknown').trim().toLowerCase();
+    const cur = map.get(key) || {
+      name: (e.place || 'Unknown').trim(),
+      total: 0,
+      count: 0,
+      category: e.category || 'other',
+    };
+    cur.total += Number(e.amount) || 0;
+    cur.count += 1;
+    map.set(key, cur);
+  }
+  return [...map.values()].sort((a, b) => b.total - a.total).slice(0, limit);
+}
+
+function renderLastMonthRecap(prevList, budget, cur) {
+  const prevDate = new Date(state.year, state.month - 1, 1);
+  const prevLabel = formatMonthLabel(prevDate.getFullYear(), prevDate.getMonth());
+  const prevShort = prevLabel.split(' ')[0].slice(0, 3);
+  const prevTotal = sumAmounts(prevList);
+
+  if (prevList.length === 0) {
+    return `
+      <div class="card recap-card">
+        <div class="card-header" style="margin-bottom:6px">
+          <h3 class="card-title">Last Month Recap · ${escapeHtml(prevLabel)}</h3>
+          ${budget > 0 ? `<span class="pill-tag">Target: ${escapeHtml(formatMoney(budget, cur))}</span>` : ''}
+        </div>
+        <p class="muted" style="margin:0;font-size:0.86rem">
+          No expenses logged for ${escapeHtml(prevLabel)} yet. Once you track a month, its target status and your <strong>Top 3 biggest spends</strong> will show here automatically.
+        </p>
+      </div>
+    `;
+  }
+
+  const top3 = buildTopPlaces(prevList, 3);
+  const hasBudget = budget > 0;
+  const diff = hasBudget ? budget - prevTotal : 0;
+  const usedPct = hasBudget ? Math.min(100, Math.round((prevTotal / budget) * 100)) : 0;
+  const isOver = hasBudget && prevTotal > budget;
+
+  let statusPill = `<span class="recap-pill">${prevList.length} expense${prevList.length === 1 ? '' : 's'}</span>`;
+  if (hasBudget) {
+    statusPill = isOver
+      ? `<span class="recap-pill over">Over by ${escapeHtml(fmtMoney(Math.abs(diff)))}</span>`
+      : `<span class="recap-pill ok">Saved ${escapeHtml(fmtMoney(diff))}</span>`;
+  }
+
+  const top3Html = top3
+    .map((p, i) => {
+      const cat = getCategory(p.category);
+      const col = sanitizeColor(cat.color);
+      const pct = prevTotal > 0 ? Math.round((p.total / prevTotal) * 100) : 0;
+      const bgTint = `${col}1a`;
+      return `
+        <div class="recap-top-item">
+          <div class="recap-rank">${i + 1}</div>
+          <div class="recap-emoji" style="background:${escapeHtml(bgTint)}">${escapeHtml(cat.emoji)}</div>
+          <div class="recap-info">
+            <div class="recap-place">${escapeHtml(p.name)}</div>
+            <div class="recap-meta">${escapeHtml(cat.name)} · ${p.count} visit${p.count === 1 ? '' : 's'}</div>
+          </div>
+          <div class="recap-amt">
+            <strong>${escapeHtml(fmtMoney(p.total))}</strong>
+            <span>${pct}% of total</span>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  return `
+    <div class="card recap-card">
+      <div class="card-header">
+        <div>
+          <h3 class="card-title">Last Month Recap · ${escapeHtml(prevLabel)}</h3>
+          <div class="recap-sub">Target vs actual spending &amp; top 3 places you spent most</div>
+        </div>
+        <button type="button" class="card-link" data-action="prev-month">View ${escapeHtml(prevShort)} →</button>
+      </div>
+
+      <div class="recap-summary">
+        <div class="recap-stat">
+          <span>Target</span>
+          <strong>${hasBudget ? escapeHtml(fmtMoney(budget)) : 'Not set'}</strong>
+        </div>
+        <div class="recap-stat">
+          <span>Spent</span>
+          <strong>${escapeHtml(fmtMoney(prevTotal))}</strong>
+        </div>
+        <div class="recap-stat-badge">
+          ${statusPill}
+        </div>
+      </div>
+
+      ${hasBudget ? `
+        <div class="recap-bar-wrap">
+          <div class="bar-track">
+            <div class="bar-fill ${isOver ? 'over' : ''}" style="width:${Math.max(usedPct, 3)}%;background:${isOver ? 'var(--danger)' : usedPct >= 80 ? 'var(--honey)' : 'var(--success)'}"></div>
+          </div>
+          <span class="recap-pct">${usedPct}% of target used</span>
+        </div>
+      ` : ''}
+
+      <div class="recap-top-head">Top 3 Biggest Spends</div>
+      <div class="recap-top-list">
+        ${top3Html}
+      </div>
+    </div>
+  `;
+}
+
+function fmtMoney(amount, compact = false) {
+  if (state.settings.hideAmounts) return '••••';
+  return formatMoney(amount, state.settings.currency, compact);
+}
+
+function applyPrivacy() {
+  const hidden = Boolean(state.settings.hideAmounts);
+  document.documentElement.setAttribute('data-privacy', hidden ? 'hidden' : 'visible');
+  const btn = $('#privacyToggleBtn');
+  if (btn) {
+    btn.title = hidden ? 'Show amounts' : 'Hide amounts';
+    btn.setAttribute('aria-label', hidden ? 'Show amounts' : 'Hide amounts');
+  }
+}
+
+let confirmResolver = null;
+
+function closeConfirmModal(result = false) {
+  $('#confirmModal')?.classList.add('hidden');
+  if (confirmResolver) {
+    const resolve = confirmResolver;
+    confirmResolver = null;
+    resolve(result);
+  }
+}
+
+function openConfirmDialog({
+  title = 'Confirm',
+  message = '',
+  confirmLabel = 'Confirm',
+  cancelLabel = 'Cancel',
+  danger = false,
+  requireText = '',
+  altLabel = '',
+}) {
+  return new Promise((resolve) => {
+    confirmResolver = resolve;
+    $('#confirmModalTitle').textContent = title;
+    $('#confirmModalMessage').textContent = message;
+
+    const okBtn = $('#confirmOkBtn');
+    const cancelBtn = $('#confirmCancelBtn');
+    const inputWrap = $('#confirmInputWrap');
+    const inputEl = $('#confirmTextInput');
+    const extraLeft = $('#confirmExtraLeft');
+
+    okBtn.textContent = confirmLabel;
+    okBtn.className = `btn ${danger ? 'btn-danger' : 'btn-primary'}`;
+    cancelBtn.textContent = cancelLabel;
+    extraLeft.innerHTML = '';
+
+    if (requireText) {
+      inputWrap.classList.remove('hidden');
+      $('#confirmInputLabel').textContent = `Type ${requireText} to confirm`;
+      inputEl.value = '';
+      inputEl.placeholder = requireText;
+      okBtn.disabled = true;
+      inputEl.oninput = () => {
+        okBtn.disabled = inputEl.value.trim() !== requireText;
+      };
+      setTimeout(() => inputEl.focus(), 50);
+    } else {
+      inputWrap.classList.add('hidden');
+      inputEl.oninput = null;
+      okBtn.disabled = false;
+    }
+
+    if (altLabel) {
+      const altBtn = document.createElement('button');
+      altBtn.type = 'button';
+      altBtn.className = 'btn btn-secondary';
+      altBtn.textContent = altLabel;
+      altBtn.onclick = () => closeConfirmModal('alt');
+      extraLeft.appendChild(altBtn);
+    }
+
+    okBtn.onclick = () => closeConfirmModal(requireText ? inputEl.value.trim() === requireText : true);
+    cancelBtn.onclick = () => closeConfirmModal(false);
+
+    $('#confirmModal').classList.remove('hidden');
+  });
+}
+
+function showToast(message, undoHandler = null) {
+  const wrap = $('#toastWrap');
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.innerHTML = `<span>${escapeHtml(message)}</span>`;
+  if (undoHandler) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'toast-undo';
+    btn.textContent = 'Undo';
+    btn.addEventListener('click', () => {
+      undoHandler();
+      el.remove();
+    });
+    el.appendChild(btn);
+  }
+  wrap.appendChild(el);
+  setTimeout(() => {
+    el.remove();
+  }, undoHandler ? 5500 : 2800);
+}
+
+function applyTheme(theme) {
+  document.documentElement.setAttribute('data-theme', theme);
+  const meta = $('#themeColorMeta');
+  if (meta) meta.content = theme === 'dark' ? '#14100d' : '#2a1f17';
+}
+
+function updateSidebarAccount() {
+  const box = $('#sidebarAccount');
+  if (!box) return;
+  const user = state.cloud.user;
+  if (!user) {
+    box.classList.add('hidden');
+    return;
+  }
+  box.classList.remove('hidden');
+  $('#sidebarAccountName').textContent = user.displayName || 'Account';
+  $('#sidebarAccountEmail').textContent = user.email || '';
+  const av = $('#sidebarAccountAvatar');
+  if (av) {
+    if (user.photoURL) {
+      av.innerHTML = `<img src="${escapeHtml(user.photoURL)}" alt="" referrerpolicy="no-referrer" />`;
+    } else {
+      av.textContent = (user.displayName || user.email || 'U').charAt(0).toUpperCase();
+    }
+  }
+}
+
+function showAuthAlert(msg, type = 'error') {
+  const el = $('#authAlert');
+  if (!el) return;
+  if (!msg) {
+    el.classList.add('hidden');
+    el.textContent = '';
+    return;
+  }
+  el.textContent = msg;
+  el.className = `auth-alert ${type === 'error' ? '' : type}`.trim();
+  el.classList.remove('hidden');
+}
+
+function setAuthMode(mode = 'login') {
+  const isSignup = mode === 'signup';
+  document.querySelectorAll('.auth-tab').forEach((t) => {
+    const active = t.dataset.authMode === mode;
+    t.classList.toggle('active', active);
+    t.setAttribute('aria-selected', String(active));
+  });
+  $('#loginForm')?.classList.toggle('hidden', isSignup);
+  $('#signupForm')?.classList.toggle('hidden', !isSignup);
+  showAuthAlert('');
+}
+
+function openAuthOverlay({ allowClose = false, mode = 'login', info = '' } = {}) {
+  setAuthMode(mode);
+  const configured = isCloudConfigured();
+  $('#authCloseBtn')?.classList.toggle('hidden', !allowClose);
+  $('#authGuestBtn')?.classList.toggle('hidden', !allowClose && configured && !state.cloud.guestMode ? false : false);
+  if (info) {
+    showAuthAlert(info, 'info');
+  } else if (!configured) {
+    showAuthAlert('Cloud server is not connected yet. Paste your Firebase config in js/firebase-config.js to activate multi-user accounts.', 'info');
+  }
+  $('#authOverlay')?.classList.remove('hidden');
+}
+
+function closeAuthOverlay() {
+  $('#authOverlay')?.classList.add('hidden');
+  showAuthAlert('');
+}
+
+function resetInMemoryData() {
+  state.expenses = [];
+  state.categories = DEFAULT_CATEGORIES.map((c, idx) => ({ ...c, order: idx }));
+  state.settings = {
+    currency: '₹',
+    monthlyBudget: 0,
+    theme: state.settings.theme || 'light',
+    lastBackupAt: null,
+    installDismissed: state.settings.installDismissed || false,
+    hideAmounts: false,
+  };
+  state.filters = { query: '', category: 'all', payment: 'all', sort: 'newest', dayDate: '' };
+}
+
+function updateStorageBadge() {
+  updateSidebarAccount();
+  const badgeText = $('#sidebarStorageText');
+  const dot = $('#sidebarStorageBadge .dot');
+  if (!badgeText) return;
+  const cStatus = state.cloud.status;
+  if (cStatus === 'synced' && state.cloud.user) {
+    badgeText.textContent = `Cloud Synced · ${state.expenses.length}`;
+    if (dot) dot.style.background = 'var(--success)';
+  } else if (cStatus === 'syncing') {
+    badgeText.textContent = 'Syncing to Cloud…';
+    if (dot) dot.style.background = 'var(--honey)';
+  } else if (cStatus === 'offline' && state.cloud.user) {
+    badgeText.textContent = `Offline · ${state.expenses.length} queued`;
+    if (dot) dot.style.background = 'var(--honey)';
+  } else if (cStatus === 'error') {
+    badgeText.textContent = 'Cloud Sync Error';
+    if (dot) dot.style.background = 'var(--danger)';
+  } else if (state.storage.usingFallback) {
+    badgeText.textContent = `Local Backup (${state.expenses.length})`;
+    if (dot) dot.style.background = 'var(--accent)';
+  } else if (state.storage.persisted) {
+    badgeText.textContent = `Protected · ${state.expenses.length} saved`;
+    if (dot) dot.style.background = 'var(--success)';
+  } else {
+    badgeText.textContent = `Saved on device (${state.expenses.length})`;
+    if (dot) dot.style.background = 'var(--accent)';
+  }
+}
+
+function renderCloudCard() {
+  const { status, user, message, guestPendingCount } = state.cloud;
+  let pillCls = 'standard';
+  let pillText = 'Setup Needed';
+  let bodyHtml = '';
+
+  if (status === 'unconfigured') {
+    bodyHtml = `
+      <p class="muted" style="margin:0 0 10px;font-size:0.86rem">
+        Multi-user <strong>Login / Sign Up</strong> &amp; private cloud storage are built in. Connect your <strong>Firebase</strong> project so every user gets their own strictly private account.
+      </p>
+      <ol class="install-steps" style="margin-bottom:12px">
+        <li>In <strong>Firebase Console</strong>, enable <strong>Authentication → Email/Password &amp; Google</strong> and create a <strong>Firestore Database</strong>.</li>
+        <li>Paste your <code>firebaseConfig</code> into <code>js/firebase-config.js</code>.</li>
+        <li>Publish <code>firestore.rules</code> so every user can only see their own data.</li>
+      </ol>
+      <button type="button" class="btn btn-secondary btn-sm" data-action="open-auth">Preview Login / Sign Up Screen</button>
+    `;
+  } else if (user) {
+    pillCls = status === 'synced' ? '' : 'standard';
+    pillText =
+      status === 'synced'
+        ? '● Synced Private'
+        : status === 'syncing'
+          ? '● Syncing…'
+          : status === 'offline'
+            ? '● Offline (Cached)'
+            : '● Attention';
+    const initial = (user.displayName || user.email || 'U').charAt(0).toUpperCase();
+    bodyHtml = `
+      <div class="cloud-user-row">
+        ${user.photoURL ? `<img src="${escapeHtml(user.photoURL)}" alt="" class="cloud-avatar" width="38" height="38" referrerpolicy="no-referrer" />` : `<div class="cloud-avatar fallback">${escapeHtml(initial)}</div>`}
+        <div class="cloud-user-meta">
+          <strong>${escapeHtml(user.displayName || 'Account')}</strong>
+          <span>${escapeHtml(user.email || '')}</span>
+        </div>
+      </div>
+      <p class="muted" style="margin:8px 0 0;font-size:0.79rem">
+        🔒 Account isolated — your expenses are strictly private to this login (even on shared devices).
+      </p>
+      ${message ? `<p style="margin:8px 0 0;font-size:0.8rem;color:var(--danger)">${escapeHtml(message)}</p>` : ''}
+      ${guestPendingCount > 0 ? `
+        <div style="margin-top:10px;padding:10px 12px;border-radius:12px;background:var(--accent-soft);font-size:0.82rem;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+          <span>Found <strong>${guestPendingCount}</strong> local offline entry${guestPendingCount === 1 ? '' : 'ies'} on this device.</span>
+          <button type="button" class="btn btn-primary btn-sm" data-action="import-guest-data">Import to My Account</button>
+        </div>` : ''}
+      <div class="backup-buttons" style="margin-top:12px">
+        <button type="button" class="btn btn-primary btn-sm" data-action="cloud-sync-now">Sync Now</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-action="cloud-sign-out">Sign Out</button>
+      </div>
+    `;
+  } else {
+    pillCls = 'standard';
+    pillText = status === 'connecting' ? 'Connecting…' : 'Signed Out';
+    bodyHtml = `
+      <p class="muted" style="margin:0 0 12px;font-size:0.86rem">
+        Log in or create a private account so your expenses stay backed up online and synced across phone &amp; laptop.
+      </p>
+      ${message ? `<p style="margin:0 0 10px;font-size:0.8rem;color:var(--danger)">${escapeHtml(message)}</p>` : ''}
+      <div class="backup-buttons">
+        <button type="button" class="btn btn-primary btn-sm" data-action="open-auth">Log In / Create Account</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-action="cloud-sign-in">Continue with Google</button>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="card">
+      <div class="card-header">
+        <h3 class="card-title">Account &amp; Cloud Sync</h3>
+        <span class="status-pill ${pillCls}">${escapeHtml(pillText)}</span>
+      </div>
+      ${bodyHtml}
+    </div>
+  `;
+}
+
+function updateInstallUI() {
+  const isStandalone =
+    window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  const sidebarBtn = $('#sidebarInstallBtn');
+  const banner = $('#installBanner');
+  if (isStandalone) {
+    sidebarBtn?.classList.add('hidden');
+    banner?.classList.add('hidden');
+    return;
+  }
+  if (state.deferredInstallPrompt) {
+    sidebarBtn?.classList.remove('hidden');
+    if (!state.settings.installDismissed) {
+      banner?.classList.remove('hidden');
+    } else {
+      banner?.classList.add('hidden');
+    }
+  } else {
+    sidebarBtn?.classList.add('hidden');
+    banner?.classList.add('hidden');
+  }
+}
+
+function updateOnlineUI() {
+  const pill = $('#offlinePill');
+  if (!pill) return;
+  pill.classList.toggle('hidden', navigator.onLine);
+}
+
+function renderExpenseItem(e) {
+  const cat = getCategory(e.category);
+  const col = sanitizeColor(cat.color);
+  const bgTint = `${col}1a`;
+  return `
+    <button type="button" class="expense-item" data-edit-id="${escapeHtml(e.id)}">
+      <div class="cat-avatar" style="background:${escapeHtml(bgTint)}">${escapeHtml(cat.emoji)}</div>
+      <div class="exp-meta">
+        <div class="exp-place">${escapeHtml(e.place)}</div>
+        <div class="exp-sub">
+          <span class="pill-tag" style="color:${escapeHtml(col)};background:${escapeHtml(bgTint)}">${escapeHtml(cat.name)}</span>
+          <span class="pill-tag">${escapeHtml(e.payment || 'UPI')}</span>
+          ${e.note ? `<span class="exp-note-inline">${escapeHtml(e.note)}</span>` : ''}
+        </div>
+      </div>
+      <div class="exp-amount">${escapeHtml(fmtMoney(e.amount))}</div>
+    </button>
+  `;
+}
+
+function renderDayGroups(list) {
+  const groups = groupByDate(list);
+  return groups
+    .map(
+      (g) => `
+      <div class="day-group">
+        <div class="day-header">
+          <span>${escapeHtml(formatDateHeading(g.date))}</span>
+          <span class="day-header-total">${escapeHtml(fmtMoney(g.total))}</span>
+        </div>
+        <div class="expense-list">
+          ${g.items.map(renderExpenseItem).join('')}
+        </div>
+      </div>`,
+    )
+    .join('');
+}
+
+function renderEmptyMonth() {
+  const monthLabel = formatMonthLabel(state.year, state.month);
+  return `
+    <div class="card empty-state">
+      <div class="empty-icon">📒</div>
+      <h3>No expenses in ${escapeHtml(monthLabel)} yet</h3>
+      <p>Start logging every daily expense with date, where you spent it, and category — everything stays safely on your device.</p>
+      <div class="empty-actions">
+        <button type="button" class="btn btn-primary" data-action="open-add">+ Add First Expense</button>
+        ${state.expenses.length === 0 ? `<button type="button" class="btn btn-secondary" data-action="load-demo">Try Demo Data</button>` : ''}
+      </div>
+    </div>
+  `;
+}
+
+function renderCategoryBars(breakdown, total) {
+  return breakdown
+    .map((c) => {
+      const pct = total > 0 ? Math.round((c.total / total) * 100) : 0;
+      const col = sanitizeColor(c.color);
+      return `
+        <div class="cat-row">
+          <div class="cat-row-top">
+            <div class="cat-row-name">
+              <span>${escapeHtml(c.emoji)}</span>
+              <span>${escapeHtml(c.name)}</span>
+              <span class="muted" style="font-size:0.76rem">(${c.count})</span>
+            </div>
+            <div class="cat-row-right">
+              ${escapeHtml(fmtMoney(c.total))}
+              <span>${pct}%</span>
+            </div>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill" style="width:${Math.max(pct, 2)}%;background:${escapeHtml(col)}"></div>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+}
+
+function getGreeting() {
+  const hr = new Date().getHours();
+  const base = hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening';
+  const name = state.cloud.user?.displayName;
+  if (name) {
+    const first = sanitizeString(name.split(' ')[0], 20);
+    return first ? `${base}, ${first}` : base;
+  }
+  return base;
+}
+
+function renderHome() {
+  const container = $('#homeContent');
+  const cur = state.settings.currency;
+  const list = getMonthExpenses();
+  const prevList = getPrevMonthExpenses();
+  const total = sumAmounts(list);
+  const prevTotal = sumAmounts(prevList);
+  const monthLabel = formatMonthLabel(state.year, state.month);
+
+  // Today total (only relevant if viewing current month)
+  const todayISO = getTodayISO();
+  const isCurrentMonth = state.year === now.getFullYear() && state.month === now.getMonth();
+  const todayTotal = sumAmounts(state.expenses.filter((e) => e.date === todayISO));
+  const daysInMonth = getDaysInMonth(state.year, state.month);
+
+  // Average per day elapsed (or full month for past months)
+  const daysElapsed = isCurrentMonth ? Math.max(1, now.getDate()) : daysInMonth;
+  const daysRemaining = isCurrentMonth ? Math.max(1, daysInMonth - now.getDate() + 1) : 0;
+  const avgPerDay = total / daysElapsed;
+
+  // Highest spending day
+  const dailySeries = buildDailySeries(list);
+  const highestDay = dailySeries.reduce((best, d) => (d.total > best.total ? d : best), { day: 0, date: '', total: 0 });
+
+  // Monthly budget calculations
+  const budget = Number(state.settings.monthlyBudget) || 0;
+  const hasBudget = budget > 0;
+  const remaining = hasBudget ? budget - total : 0;
+  const usedPct = hasBudget ? Math.min(100, Math.round((total / budget) * 100)) : 0;
+  const isOver = hasBudget && total > budget;
+  const safePerDay = hasBudget && remaining > 0 && daysRemaining > 0 ? remaining / daysRemaining : 0;
+
+  // Friendly mood subtitle
+  let moodLine = `Tracking every expense for ${monthLabel} — stay in control.`;
+  if (hasBudget) {
+    if (isOver) {
+      moodLine = `You've gone ${fmtMoney(Math.abs(remaining))} over your ${monthLabel} limit — easy fix next week!`;
+    } else if (usedPct >= 80) {
+      moodLine = `Heads up — ${fmtMoney(remaining)} left in your pocket (${100 - usedPct}% remaining).`;
+    } else {
+      moodLine = `Nice pace! You still have ${fmtMoney(remaining)} left for ${monthLabel}.`;
+    }
+  } else if (total > 0) {
+    moodLine = `Set a monthly limit to see exactly how much money you have left.`;
+  }
+
+  let heroInnerHtml = '';
+  if (hasBudget) {
+    const fillCls = isOver ? 'over' : usedPct >= 80 ? 'warn' : '';
+    heroInnerHtml = `
+      <div class="hero-top">
+        <div>
+          <div class="hero-label">${isOver ? `Over ${escapeHtml(monthLabel)} limit by` : `Left in your pocket (${escapeHtml(monthLabel)})`}</div>
+          <div class="hero-amount">${escapeHtml(fmtMoney(Math.abs(remaining)))}</div>
+        </div>
+        <button type="button" class="hero-edit-btn" data-action="open-budget-modal">✎ Edit Limit</button>
+      </div>
+
+      <div class="hero-trio">
+        <div class="hero-metric">
+          <div class="hero-metric-label">Monthly Limit</div>
+          <div class="hero-metric-val">${escapeHtml(fmtMoney(budget))}</div>
+        </div>
+        <div class="hero-metric">
+          <div class="hero-metric-label">Spent So Far</div>
+          <div class="hero-metric-val">${escapeHtml(fmtMoney(total))}</div>
+        </div>
+        <div class="hero-metric">
+          <div class="hero-metric-label">${isOver ? 'Exceeded' : 'Remaining'}</div>
+          <div class="hero-metric-val">${isOver ? '-' : ''}${escapeHtml(fmtMoney(Math.abs(remaining)))}</div>
+        </div>
+      </div>
+
+      <div class="hero-budget">
+        <div class="progress-track">
+          <div class="progress-fill ${fillCls}" style="width:${usedPct}%"></div>
+        </div>
+        <div class="hero-safe-note">
+          <span>${usedPct}% of monthly limit used</span>
+          <span>${isCurrentMonth && !isOver ? `Safe to spend: ~${escapeHtml(fmtMoney(safePerDay))}/day (${daysRemaining}d left)` : prevTotal > 0 ? `${total <= prevTotal ? '↓' : '↑'} ${Math.round((Math.abs(total - prevTotal) / prevTotal) * 100)}% vs last month` : ''}</span>
+        </div>
+      </div>
+    `;
+  } else {
+    let deltaText = 'Start fresh this month';
+    if (prevTotal > 0) {
+      const diff = total - prevTotal;
+      const pct = Math.round((Math.abs(diff) / prevTotal) * 100);
+      deltaText = diff <= 0 ? `↓ ${pct}% vs last month` : `↑ ${pct}% vs last month`;
+    } else if (total > 0) {
+      deltaText = `${list.length} expense${list.length === 1 ? '' : 's'} logged`;
+    }
+
+    heroInnerHtml = `
+      <div class="hero-top">
+        <div>
+          <div class="hero-label">Total spent in ${escapeHtml(monthLabel)}</div>
+          <div class="hero-amount">${escapeHtml(fmtMoney(total))}</div>
+        </div>
+        <button type="button" class="hero-edit-btn" data-action="open-budget-modal">+ Set Monthly Limit</button>
+      </div>
+      <div class="hero-trio">
+        <div class="hero-metric">
+          <div class="hero-metric-label">Monthly Limit</div>
+          <div class="hero-metric-val">Not set</div>
+        </div>
+        <div class="hero-metric">
+          <div class="hero-metric-label">Spent So Far</div>
+          <div class="hero-metric-val">${escapeHtml(fmtMoney(total))}</div>
+        </div>
+        <div class="hero-metric">
+          <div class="hero-metric-label">Remaining</div>
+          <div class="hero-metric-val">—</div>
+        </div>
+      </div>
+      <div class="hero-safe-note">
+        <span>Tap <strong>+ Set Monthly Limit</strong> to track how much money is left.</span>
+        <span>${escapeHtml(deltaText)}</span>
+      </div>
+    `;
+  }
+
+  const breakdown = buildCategoryBreakdown(list);
+  const recentGroups = groupByDate(list).slice(0, 4);
+
+  container.innerHTML = `
+    <div class="stack">
+      <div class="greeting-row">
+        <div>
+          <h2 class="greeting-title">${escapeHtml(getGreeting())} ✨</h2>
+          <p class="greeting-sub">${escapeHtml(moodLine)}</p>
+        </div>
+      </div>
+
+      <div class="hero-card ${isOver ? 'over-budget' : ''}">
+        ${heroInnerHtml}
+      </div>
+
+      <div class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-label">${isCurrentMonth ? "Today's Spend" : 'Active Days'}</div>
+          <div class="stat-value">${isCurrentMonth ? escapeHtml(fmtMoney(todayTotal)) : dailySeries.filter((d) => d.total > 0).length}</div>
+          <div class="stat-sub">${isCurrentMonth ? escapeHtml(formatDateHeading(todayISO).split('·')[1] || '') : `of ${dailySeries.length} days`}</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Avg / Day</div>
+          <div class="stat-value">${escapeHtml(fmtMoney(avgPerDay))}</div>
+          <div class="stat-sub">Across ${daysElapsed} day${daysElapsed === 1 ? '' : 's'}</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Highest Day</div>
+          <div class="stat-value">${escapeHtml(fmtMoney(highestDay.total))}</div>
+          <div class="stat-sub">${highestDay.total > 0 ? `${highestDay.day} ${monthLabel.split(' ')[0]}` : 'No spend yet'}</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Transactions</div>
+          <div class="stat-value">${list.length}</div>
+          <div class="stat-sub">${breakdown.length} categor${breakdown.length === 1 ? 'y' : 'ies'}</div>
+        </div>
+      </div>
+
+      ${renderLastMonthRecap(prevList, budget, cur)}
+
+      ${list.length === 0 ? renderEmptyMonth() : `
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header">
+              <h3 class="card-title">Daily Spending</h3>
+              <span class="bar-chart-tooltip" id="homeBarReadout">Tap a bar to filter</span>
+            </div>
+            ${renderDailyBarChart(dailySeries, cur, state.settings.hideAmounts)}
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3 class="card-title">Top Categories</h3>
+              <button type="button" class="card-link" data-action="go-view" data-view="insights">See all</button>
+            </div>
+            ${renderCategoryBars(breakdown.slice(0, 5), total)}
+          </div>
+        </div>
+
+        <div class="card" style="padding-bottom:14px">
+          <div class="card-header">
+            <h3 class="card-title">Recent Daily Log</h3>
+            <button type="button" class="card-link" data-action="go-view" data-view="history">View all (${list.length})</button>
+          </div>
+          ${recentGroups
+            .map(
+              (g) => `
+              <div class="day-group">
+                <div class="day-header">
+                  <span>${escapeHtml(formatDateHeading(g.date))}</span>
+                  <span class="day-header-total">${escapeHtml(fmtMoney(g.total))}</span>
+                </div>
+                <div class="expense-list">
+                  ${g.items.slice(0, 5).map(renderExpenseItem).join('')}
+                </div>
+              </div>`,
+            )
+            .join('')}
+        </div>
+      `}
+    </div>
+  `;
+}
+
+function getFilteredHistory() {
+  let list = getMonthExpenses();
+  const { query, category, payment, dayDate, sort } = state.filters;
+
+  if (dayDate) {
+    list = list.filter((e) => e.date === dayDate);
+  }
+  if (category !== 'all') {
+    list = list.filter((e) => e.category === category);
+  }
+  if (payment !== 'all') {
+    list = list.filter((e) => (e.payment || 'UPI') === payment);
+  }
+  if (query.trim()) {
+    const q = query.trim().toLowerCase();
+    const catMap = getCategoryMap();
+    list = list.filter((e) => {
+      const catName = catMap.get(e.category)?.name || '';
+      return (
+        (e.place || '').toLowerCase().includes(q) ||
+        (e.note || '').toLowerCase().includes(q) ||
+        catName.toLowerCase().includes(q) ||
+        String(e.amount).includes(q)
+      );
+    });
+  }
+
+  if (sort === 'highest') {
+    list = [...list].sort((a, b) => Number(b.amount) - Number(a.amount));
+  } else if (sort === 'lowest') {
+    list = [...list].sort((a, b) => Number(a.amount) - Number(b.amount));
+  } else {
+    list = [...list].sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
+  }
+  return list;
+}
+
+function renderHistory() {
+  const container = $('#historyContent');
+  const cur = state.settings.currency;
+  const filtered = getFilteredHistory();
+  const filteredTotal = sumAmounts(filtered);
+
+  const catOptions = state.categories
+    .map(
+      (c) =>
+        `<option value="${escapeHtml(c.id)}" ${state.filters.category === c.id ? 'selected' : ''}>${escapeHtml(c.emoji)} ${escapeHtml(c.name)}</option>`,
+    )
+    .join('');
+
+  const listHtml =
+    filtered.length === 0
+      ? `<div class="card empty-state">
+          <div class="empty-icon">🔍</div>
+          <h3>No matching expenses</h3>
+          <p>${state.filters.query || state.filters.category !== 'all' || state.filters.payment !== 'all' || state.filters.dayDate ? 'Try clearing filters to see all expenses for this month.' : 'Add your first daily expense to start building your timeline.'}</p>
+          <div class="empty-actions">
+            ${state.filters.query || state.filters.category !== 'all' || state.filters.payment !== 'all' || state.filters.dayDate ? `<button type="button" class="btn btn-secondary" data-action="clear-filters">Clear Filters</button>` : ''}
+            <button type="button" class="btn btn-primary" data-action="open-add">+ Add Expense</button>
+          </div>
+        </div>`
+      : state.filters.sort === 'newest'
+        ? renderDayGroups(filtered)
+        : `<div class="expense-list">${filtered.map(renderExpenseItem).join('')}</div>`;
+
+  container.innerHTML = `
+    <div class="stack">
+      <div class="filters-bar">
+        <div class="search-box">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+          <input type="search" id="filterSearchInput" placeholder="Search place, note, category, or amount…" value="${escapeHtml(state.filters.query)}" />
+        </div>
+        <div class="filter-selects">
+          <select id="filterCatSelect" aria-label="Filter by category">
+            <option value="all" ${state.filters.category === 'all' ? 'selected' : ''}>All Categories</option>
+            ${catOptions}
+          </select>
+          <select id="filterPaySelect" aria-label="Filter by payment mode">
+            <option value="all" ${state.filters.payment === 'all' ? 'selected' : ''}>All Modes</option>
+            ${['UPI', 'Cash', 'Card', 'Bank', 'Wallet'].map((m) => `<option value="${m}" ${state.filters.payment === m ? 'selected' : ''}>${m}</option>`).join('')}
+          </select>
+          <select id="filterSortSelect" aria-label="Sort expenses">
+            <option value="newest" ${state.filters.sort === 'newest' ? 'selected' : ''}>By Date</option>
+            <option value="highest" ${state.filters.sort === 'highest' ? 'selected' : ''}>Highest First</option>
+            <option value="lowest" ${state.filters.sort === 'lowest' ? 'selected' : ''}>Lowest First</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="filter-summary">
+        <span>
+          Showing <strong>${filtered.length}</strong> expense${filtered.length === 1 ? '' : 's'} · Total: <strong>${escapeHtml(fmtMoney(filteredTotal))}</strong>
+          ${state.filters.dayDate ? `<button type="button" class="pill-tag" style="margin-left:6px;border:none;cursor:pointer" data-action="clear-day-filter">${escapeHtml(state.filters.dayDate)} &times;</button>` : ''}
+        </span>
+        <button type="button" class="card-link" data-action="export-month-csv">Export CSV</button>
+      </div>
+
+      ${listHtml}
+    </div>
+  `;
+
+  // Re-attach input listeners
+  const searchEl = $('#filterSearchInput');
+  if (searchEl) {
+    searchEl.addEventListener('input', (e) => {
+      state.filters.query = e.target.value;
+      const pos = e.target.selectionStart;
+      renderHistory();
+      const ref = $('#filterSearchInput');
+      if (ref) {
+        ref.focus();
+        ref.setSelectionRange(pos, pos);
+      }
+    });
+  }
+  $('#filterCatSelect')?.addEventListener('change', (e) => {
+    state.filters.category = e.target.value;
+    renderHistory();
+  });
+  $('#filterPaySelect')?.addEventListener('change', (e) => {
+    state.filters.payment = e.target.value;
+    renderHistory();
+  });
+  $('#filterSortSelect')?.addEventListener('change', (e) => {
+    state.filters.sort = e.target.value;
+    renderHistory();
+  });
+}
+
+function renderInsights() {
+  const container = $('#insightsContent');
+  const cur = state.settings.currency;
+  const list = getMonthExpenses();
+  const prevList = getPrevMonthExpenses();
+  const total = sumAmounts(list);
+  const prevTotal = sumAmounts(prevList);
+  const monthLabel = formatMonthLabel(state.year, state.month);
+
+  if (list.length === 0) {
+    container.innerHTML = renderEmptyMonth();
+    return;
+  }
+
+  const breakdown = buildCategoryBreakdown(list);
+  const dailySeries = buildDailySeries(list);
+  const topPlaces = buildTopPlaces(list);
+  const diff = total - prevTotal;
+
+  // Payment breakdown
+  const payMap = new Map();
+  for (const e of list) {
+    const mode = e.payment || 'UPI';
+    payMap.set(mode, (payMap.get(mode) || 0) + (Number(e.amount) || 0));
+  }
+  const payList = [...payMap.entries()].sort((a, b) => b[1] - a[1]);
+
+  container.innerHTML = `
+    <div class="stack">
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">Where Your Money Went (${escapeHtml(monthLabel)})</h3>
+          </div>
+          ${renderDonutChart(breakdown, total, cur, state.settings.hideAmounts)}
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">Month-over-Month</h3>
+          </div>
+          <div class="stack" style="gap:10px">
+            <div class="stat-card" style="background:var(--bg)">
+              <div class="stat-label">This Month</div>
+              <div class="stat-value">${escapeHtml(fmtMoney(total))}</div>
+              <div class="stat-sub">${list.length} entries logged</div>
+            </div>
+            <div class="stat-card" style="background:var(--bg)">
+              <div class="stat-label">Previous Month</div>
+              <div class="stat-value">${escapeHtml(fmtMoney(prevTotal))}</div>
+              <div class="stat-sub">${prevList.length} entries logged</div>
+            </div>
+            <div class="stat-card" style="background:${diff <= 0 ? 'var(--success-soft)' : 'var(--danger-soft)'};border-color:transparent">
+              <div class="stat-label">Difference</div>
+              <div class="stat-value" style="color:${diff <= 0 ? 'var(--success)' : 'var(--danger)'}">
+                ${prevTotal === 0 ? 'No prior data' : `${diff <= 0 ? 'Saved ' : 'More by '}${escapeHtml(fmtMoney(Math.abs(diff)))}`}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">Daily Trend</h3>
+          <span class="bar-chart-tooltip" id="insightsBarReadout">Click any day bar</span>
+        </div>
+        ${renderDailyBarChart(dailySeries, cur, state.settings.hideAmounts)}
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-header">
+            <h3 class="card-title">Category Breakdown</h3>
+          </div>
+          ${renderCategoryBars(breakdown, total)}
+        </div>
+
+        <div class="stack">
+          <div class="card">
+            <div class="card-header">
+              <h3 class="card-title">Top Places (Where you spent most)</h3>
+            </div>
+            ${topPlaces
+              .map(
+                (p, i) => `
+                <div class="place-row">
+                  <div class="place-rank">${i + 1}</div>
+                  <div class="place-info">
+                    <div class="place-name">${escapeHtml(p.name)}</div>
+                    <div class="place-count">${p.count} visit${p.count === 1 ? '' : 's'}</div>
+                  </div>
+                  <div class="place-total">${escapeHtml(fmtMoney(p.total))}</div>
+                </div>`,
+              )
+              .join('')}
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3 class="card-title">Payment Modes</h3>
+            </div>
+            ${payList
+              .map(([mode, amt]) => {
+                const pct = total > 0 ? Math.round((amt / total) * 100) : 0;
+                return `
+                  <div class="cat-row">
+                    <div class="cat-row-top">
+                      <span class="cat-row-name">${escapeHtml(mode)}</span>
+                      <span class="cat-row-right">${escapeHtml(fmtMoney(amt))}<span>${pct}%</span></span>
+                    </div>
+                    <div class="bar-track"><div class="bar-fill" style="width:${Math.max(pct, 2)}%;background:var(--primary)"></div></div>
+                  </div>`;
+              })
+              .join('')}
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderSettings() {
+  const container = $('#settingsContent');
+  const kbUsed = state.storage.usage ? (state.storage.usage / 1024).toFixed(1) : '—';
+  const lastBackup = state.settings.lastBackupAt
+    ? new Date(state.settings.lastBackupAt).toLocaleString('en-IN')
+    : 'Never backed up yet';
+
+  const curOptions = CURRENCIES.map(
+    (c) => `<option value="${escapeHtml(c.symbol)}" ${state.settings.currency === c.symbol ? 'selected' : ''}>${escapeHtml(c.label)}</option>`,
+  ).join('');
+
+  const defaultIds = new Set(DEFAULT_CATEGORIES.map((c) => c.id));
+  const catChips = state.categories
+    .map((c) => {
+      const canDelete = !defaultIds.has(c.id);
+      return `
+        <span class="cat-manage-chip">
+          <span>${escapeHtml(c.emoji)} ${escapeHtml(c.name)}</span>
+          ${canDelete ? `<button type="button" class="cat-del-btn" data-del-cat="${escapeHtml(c.id)}" title="Delete category">&times;</button>` : ''}
+        </span>`;
+    })
+    .join('');
+
+  container.innerHTML = `
+    <div class="stack">
+      ${renderCloudCard()}
+
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">Preferences</h3>
+        </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <strong>Monthly Budget Limit</strong>
+            <span>Get a live progress bar on the dashboard (set 0 to hide).</span>
+          </div>
+          <div class="setting-control">
+            <input type="number" id="settingBudget" min="0" step="100" value="${Number(state.settings.monthlyBudget) || 0}" />
+            <button type="button" class="btn btn-primary btn-sm" data-action="save-budget">Save</button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <strong>Currency Symbol</strong>
+            <span>Used across all totals, charts, and exports.</span>
+          </div>
+          <div class="setting-control">
+            <select id="settingCurrency">${curOptions}</select>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <strong>Appearance</strong>
+            <span>Switch between crisp Light and calm Dark theme.</span>
+          </div>
+          <div class="setting-control">
+            <button type="button" class="btn btn-secondary btn-sm" data-action="toggle-theme">
+              ${state.settings.theme === 'dark' ? 'Switch to Light' : 'Switch to Dark'}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">Categories</h3>
+          <button type="button" class="btn btn-secondary btn-sm" data-action="open-cat-modal">+ New Category</button>
+        </div>
+        <div class="cat-chips-manage">${catChips}</div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">Data Storage & Backup</h3>
+          <span class="status-pill ${state.storage.persisted ? '' : 'standard'}">
+            ${state.storage.persisted ? '● Persistent Storage' : '● Device Storage'}
+          </span>
+        </div>
+        <p class="muted" style="margin:0 0 12px;font-size:0.86rem">
+          All expenses are stored locally on <strong>this device</strong> inside IndexedDB until you delete them.
+          Currently saved: <strong>${state.expenses.length} expense${state.expenses.length === 1 ? '' : 's'}</strong> · Approx size: <strong>${kbUsed} KB</strong> · Last backup: <strong>${escapeHtml(lastBackup)}</strong>.
+        </p>
+        <div class="backup-buttons">
+          <button type="button" class="btn btn-primary btn-sm" data-action="export-json">Download Full Backup (JSON)</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-action="import-json">Restore Backup (JSON)</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-action="export-all-csv">Export All (CSV / Excel)</button>
+        </div>
+        <p class="muted" style="margin:12px 0 0;font-size:0.79rem">
+          Tip: Download a JSON backup once a month so even if you switch phones or reset Chrome, you can restore every single entry in 1 click.
+        </p>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">Install on Phone & Laptop (Chrome)</h3>
+          ${state.deferredInstallPrompt ? `<button type="button" class="btn btn-primary btn-sm" data-action="install-app">Install Now</button>` : ''}
+        </div>
+        <ol class="install-steps">
+          <li><strong>Android Phone (Chrome):</strong> Open this app URL in Chrome → tap the <strong>⋮ menu</strong> → choose <strong>“Add to Home screen”</strong> or <strong>“Install app”</strong>.</li>
+          <li><strong>Laptop (Chrome / Edge):</strong> Click the <strong>install icon (⊕ / computer+arrow)</strong> on the right side of the address bar → click <strong>Install</strong>.</li>
+          <li><strong>iPhone (Safari):</strong> Tap the <strong>Share icon</strong> → <strong>“Add to Home Screen”</strong>.</li>
+        </ol>
+      </div>
+
+      <div class="card danger-card">
+        <div class="card-header">
+          <h3 class="card-title" style="color:var(--danger)">Danger Zone</h3>
+        </div>
+        <div class="setting-row" style="border:none;padding:0">
+          <div class="setting-info">
+            <strong>Delete All Expenses</strong>
+            <span>Permanently removes every saved expense on this device. This cannot be undone unless you have a backup.</span>
+          </div>
+          <div class="setting-control">
+            <button type="button" class="btn btn-danger-ghost btn-sm" data-action="wipe-all">Delete All Data</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  $('#settingCurrency')?.addEventListener('change', async (e) => {
+    state.settings.currency = e.target.value;
+    await saveSettings(state.settings);
+    mirrorToFallback(state);
+    pushSettings(state.settings).catch(() => {});
+    render();
+    showToast(`Currency set to ${e.target.value}`);
+  });
+}
+
+function render() {
+  // Header & month label
+  $('#pageTitle').textContent = VIEW_TITLES[state.view] || 'Pocketry';
+  $('#monthLabelBtn').textContent = formatMonthLabel(state.year, state.month);
+
+  // Active nav highlighting
+  document.querySelectorAll('[data-view]').forEach((btn) => {
+    const isNav = btn.classList.contains('nav-item') || btn.classList.contains('bnav-item');
+    if (isNav) btn.classList.toggle('active', btn.dataset.view === state.view);
+  });
+
+  // Active view section
+  document.querySelectorAll('.view').forEach((v) => v.classList.remove('active'));
+  $(`#view-${state.view}`)?.classList.add('active');
+
+  if (state.view === 'home') renderHome();
+  else if (state.view === 'history') renderHistory();
+  else if (state.view === 'insights') renderInsights();
+  else if (state.view === 'settings') renderSettings();
+
+  updateStorageBadge();
+}
+
+function switchView(view) {
+  if (!VIEW_TITLES[view]) return;
+  state.view = view;
+  render();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function changeMonth(delta) {
+  const d = new Date(state.year, state.month + delta, 1);
+  state.year = d.getFullYear();
+  state.month = d.getMonth();
+  state.filters.dayDate = '';
+  render();
+}
+
+// ---------- Add / Edit Expense Modal ----------
+function buildPlaceSuggestions() {
+  const dl = $('#placeSuggestions');
+  if (!dl) return;
+  const seen = new Set();
+  const recent = [];
+  for (const e of [...state.expenses].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))) {
+    const p = (e.place || '').trim();
+    if (!p || seen.has(p.toLowerCase())) continue;
+    seen.add(p.toLowerCase());
+    recent.push(p);
+    if (recent.length >= 25) break;
+  }
+  dl.innerHTML = recent.map((p) => `<option value="${escapeHtml(p)}"></option>`).join('');
+}
+
+function renderCategoryPicker(selectedId) {
+  const picker = $('#categoryPicker');
+  const hidden = $('#expCategory');
+  if (!picker || !hidden) return;
+  const chosen = selectedId || state.categories[0]?.id || 'other';
+  hidden.value = chosen;
+  picker.innerHTML = state.categories
+    .map(
+      (c) => `
+      <button type="button" class="cat-option ${c.id === chosen ? 'selected' : ''}" data-pick-cat="${escapeHtml(c.id)}" role="radio" aria-checked="${c.id === chosen}">
+        <span class="cat-em">${escapeHtml(c.emoji)}</span>
+        <span>${escapeHtml(c.name)}</span>
+      </button>`,
+    )
+    .join('');
+}
+
+function openExpenseModal(editId = null) {
+  const modal = $('#expenseModal');
+  const form = $('#expenseForm');
+  form.reset();
+  $('#modalCurrency').textContent = state.settings.currency;
+  buildPlaceSuggestions();
+
+  if (editId) {
+    const exp = state.expenses.find((e) => e.id === editId);
+    if (!exp) return;
+    $('#expenseModalTitle').textContent = 'Edit Expense';
+    $('#saveExpenseBtn').textContent = 'Update Expense';
+    $('#expId').value = exp.id;
+    $('#expAmount').value = exp.amount;
+    $('#expPlace').value = exp.place;
+    $('#expDate').value = exp.date;
+    $('#expPayment').value = exp.payment || 'UPI';
+    $('#expNote').value = exp.note || '';
+    $('#deleteExpenseBtn').classList.remove('hidden');
+    renderCategoryPicker(exp.category);
+  } else {
+    $('#expenseModalTitle').textContent = 'Add Expense';
+    $('#saveExpenseBtn').textContent = 'Save Expense';
+    $('#expId').value = '';
+    const isCurrentMonth = state.year === now.getFullYear() && state.month === now.getMonth();
+    $('#expDate').value = isCurrentMonth ? getTodayISO() : `${state.year}-${pad2(state.month + 1)}-01`;
+    $('#expPayment').value = 'UPI';
+    $('#deleteExpenseBtn').classList.add('hidden');
+    renderCategoryPicker(state.categories[0]?.id);
+  }
+
+  modal.classList.remove('hidden');
+  setTimeout(() => $('#expAmount')?.focus(), 60);
+}
+
+function closeExpenseModal() {
+  $('#expenseModal')?.classList.add('hidden');
+}
+
+async function handleExpenseSubmit(e) {
+  e.preventDefault();
+  const id = $('#expId').value;
+  const amount = sanitizeAmount($('#expAmount').value);
+  const place = sanitizeString($('#expPlace').value, 80);
+  const category = sanitizeString($('#expCategory').value, 80) || 'other';
+  const date = sanitizeDate($('#expDate').value);
+  const payment = sanitizePayment($('#expPayment').value);
+  const note = sanitizeString($('#expNote').value, 160);
+
+  if (amount === null || !place || !date) {
+    showToast('Please enter a valid amount, place, and date.');
+    return;
+  }
+
+  const ts = Date.now();
+  if (id) {
+    const idx = state.expenses.findIndex((x) => x.id === id);
+    if (idx !== -1) {
+      const updated = { ...state.expenses[idx], amount, place, category, date, payment, note, updatedAt: ts };
+      state.expenses[idx] = updated;
+      await saveExpense(updated);
+      mirrorToFallback(state);
+      pushExpense(updated).catch(() => {});
+      showToast('Expense updated');
+    }
+  } else {
+    const exp = { id: uid(), amount, place, category, date, payment, note, createdAt: ts, updatedAt: ts };
+    state.expenses.push(exp);
+    await saveExpense(exp);
+    mirrorToFallback(state);
+    pushExpense(exp).catch(() => {});
+    // Jump view to the month of the saved expense so the user immediately sees it
+    const [y, m] = date.split('-').map(Number);
+    if (y && m) {
+      state.year = y;
+      state.month = m - 1;
+    }
+    showToast(`Added ${formatMoney(amount, state.settings.currency)} at ${place}`);
+  }
+
+  closeExpenseModal();
+  await refreshStorageEstimate();
+  render();
+}
+
+async function deleteExpenseWithUndo(id) {
+  const idx = state.expenses.findIndex((e) => e.id === id);
+  if (idx === -1) return;
+  const [removed] = state.expenses.splice(idx, 1);
+  await deleteExpenseById(id);
+  mirrorToFallback(state);
+  removeExpense(id).catch(() => {});
+  closeExpenseModal();
+  render();
+
+  showToast(`Deleted "${removed.place}"`, async () => {
+    state.expenses.push(removed);
+    await saveExpense(removed);
+    mirrorToFallback(state);
+    pushExpense(removed).catch(() => {});
+    render();
+    showToast('Expense restored');
+  });
+}
+
+// ---------- Custom Category Modal ----------
+function openCategoryModal() {
+  $('#categoryForm').reset();
+  $('#catEmoji').value = '🏷️';
+  $('#catColor').value = '#a67c34';
+  const sug = $('#emojiSuggestions');
+  sug.innerHTML = EMOJI_SUGGESTIONS.map((em) => `<button type="button" class="chip-btn" data-pick-emoji="${em}">${em}</button>`).join('');
+  $('#categoryModal').classList.remove('hidden');
+  setTimeout(() => $('#catName')?.focus(), 60);
+}
+
+function closeCategoryModal() {
+  $('#categoryModal')?.classList.add('hidden');
+}
+
+async function handleCategorySubmit(e) {
+  e.preventDefault();
+  const name = sanitizeString($('#catName').value, 24);
+  const emoji = sanitizeString($('#catEmoji').value, 8) || '🏷️';
+  const color = sanitizeColor($('#catColor').value, '#a67c34');
+  if (!name) return;
+
+  const id = `cat_${name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_${Date.now().toString(36).slice(-4)}`;
+  const cat = { id, name, emoji, color, order: state.categories.length };
+  state.categories.push(cat);
+  await saveCategory(cat);
+  mirrorToFallback(state);
+  pushCategory(cat, cat.order).catch(() => {});
+  closeCategoryModal();
+  render();
+  showToast(`Category "${name}" added`);
+}
+
+// ---------- Quick Monthly Budget Modal ----------
+function openBudgetModal() {
+  $('#budgetCurrency').textContent = state.settings.currency;
+  const current = Number(state.settings.monthlyBudget) || 0;
+  $('#quickBudgetInput').value = current > 0 ? current : '';
+  $('#budgetModal').classList.remove('hidden');
+  setTimeout(() => $('#quickBudgetInput')?.focus(), 60);
+}
+
+function closeBudgetModal() {
+  $('#budgetModal')?.classList.add('hidden');
+}
+
+async function handleBudgetSubmit(e) {
+  e.preventDefault();
+  const val = Math.max(0, Number($('#quickBudgetInput').value) || 0);
+  state.settings.monthlyBudget = val;
+  await saveSettings(state.settings);
+  mirrorToFallback(state);
+  pushSettings(state.settings).catch(() => {});
+  closeBudgetModal();
+  render();
+  showToast(val > 0 ? `Monthly limit set to ${formatMoney(val, state.settings.currency)}` : 'Monthly limit removed');
+}
+
+// ---------- Backup & Restore ----------
+async function exportFullJSON() {
+  const payload = {
+    app: 'Pocketry',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    settings: state.settings,
+    categories: state.categories,
+    expenses: state.expenses,
+  };
+  const dateStr = getTodayISO();
+  downloadTextFile(`pocketry-backup-${dateStr}.json`, JSON.stringify(payload, null, 2), 'application/json');
+  state.settings.lastBackupAt = new Date().toISOString();
+  await saveSettings(state.settings);
+  mirrorToFallback(state);
+  if (state.view === 'settings') renderSettings();
+  showToast('Full backup downloaded');
+}
+
+async function handleImportJSON(file) {
+  if (!file) return;
+  try {
+    if (file.size > MAX_IMPORT_BYTES) {
+      throw new Error('Backup file is too large (max 5 MB).');
+    }
+    const text = await file.text();
+    const data = safeJsonParse(text);
+    if (!data || typeof data !== 'object' || !Array.isArray(data.expenses)) {
+      throw new Error('Invalid backup file format.');
+    }
+    if (data.expenses.length > MAX_IMPORT_EXPENSES) {
+      throw new Error(`Backup has too many entries (max ${MAX_IMPORT_EXPENSES}).`);
+    }
+
+    const cleanExpenses = data.expenses.map(sanitizeExpense).filter(Boolean);
+    const cleanCategories = Array.isArray(data.categories)
+      ? data.categories.slice(0, MAX_IMPORT_CATEGORIES).map(sanitizeCategory).filter(Boolean)
+      : [];
+
+    if (cleanExpenses.length === 0 && data.expenses.length > 0) {
+      throw new Error('No valid expense entries found in backup.');
+    }
+
+    const choice = await openConfirmDialog({
+      title: 'Restore Backup',
+      message: `Found ${cleanExpenses.length} valid expense(s). Choose Merge to keep your current data and add missing entries, or Replace to swap everything.`,
+      confirmLabel: 'Merge',
+      altLabel: 'Replace All',
+      cancelLabel: 'Cancel',
+    });
+    if (!choice) return;
+
+    if (choice === true) {
+      const expMap = new Map(state.expenses.map((e) => [e.id, e]));
+      for (const e of cleanExpenses) expMap.set(e.id, e);
+      const catMap = new Map(state.categories.map((c) => [c.id, c]));
+      for (const c of cleanCategories) catMap.set(c.id, c);
+      state.expenses = [...expMap.values()];
+      state.categories = [...catMap.values()];
+      await replaceAllData({ expenses: state.expenses, categories: state.categories, settings: state.settings });
+      pushExpensesBatch(cleanExpenses).catch(() => {});
+      pushSettings(state.settings).catch(() => {});
+      showToast(`Merged backup (${state.expenses.length} total expenses)`);
+    } else if (choice === 'alt') {
+      const okReplace = await openConfirmDialog({
+        title: 'Replace All Data?',
+        message: 'This will replace all current expenses on this device with the imported backup.',
+        confirmLabel: 'Replace',
+        danger: true,
+      });
+      if (!okReplace) return;
+      state.expenses = cleanExpenses;
+      state.categories = cleanCategories.length ? cleanCategories : [...DEFAULT_CATEGORIES];
+      state.settings = sanitizeSettings(data.settings, state.settings);
+      await replaceAllData({ expenses: state.expenses, categories: state.categories, settings: state.settings });
+      replaceCloudData({ expenses: state.expenses, categories: state.categories, settings: state.settings }).catch(() => {});
+      applyTheme(state.settings.theme);
+      applyPrivacy();
+      showToast(`Restored ${state.expenses.length} expenses`);
+    }
+    await refreshStorageEstimate();
+    render();
+  } catch (err) {
+    showToast(`Import failed: ${sanitizeString(err?.message || 'Invalid file', 80)}`);
+  }
+}
+
+async function refreshStorageEstimate() {
+  const est = await getStorageEstimate();
+  state.storage.usage = est.usage;
+  state.storage.quota = est.quota;
+}
+
+// ---------- Global Event Delegation ----------
+function bindEvents() {
+  document.addEventListener('click', async (e) => {
+    // Daily bar chart click -> show day readout and jump to day filter
+    const bar = e.target.closest('.daily-bar');
+    if (bar) {
+      const dDate = bar.dataset.dayDate;
+      const dTotal = Number(bar.dataset.dayTotal) || 0;
+      const readout = $('#homeBarReadout') || $('#insightsBarReadout');
+      if (readout) {
+        readout.textContent = `${dDate}: ${fmtMoney(dTotal)}`;
+      }
+      if (dTotal > 0 && state.view === 'home') {
+        state.filters.dayDate = dDate;
+        state.filters.sort = 'newest';
+        switchView('history');
+      }
+      return;
+    }
+
+    // Expense row click -> edit
+    const expBtn = e.target.closest('[data-edit-id]');
+    if (expBtn) {
+      openExpenseModal(expBtn.dataset.editId);
+      return;
+    }
+
+    // Pick category in modal
+    const pickCat = e.target.closest('[data-pick-cat]');
+    if (pickCat) {
+      renderCategoryPicker(pickCat.dataset.pickCat);
+      return;
+    }
+
+    // Quick add amount chips
+    const amtChip = e.target.closest('[data-add-amount]');
+    if (amtChip) {
+      const input = $('#expAmount');
+      const cur = parseFloat(input.value) || 0;
+      input.value = cur + Number(amtChip.dataset.addAmount);
+      input.focus();
+      return;
+    }
+
+    // Pick emoji suggestion
+    const pickEmoji = e.target.closest('[data-pick-emoji]');
+    if (pickEmoji) {
+      $('#catEmoji').value = pickEmoji.dataset.pickEmoji;
+      return;
+    }
+
+    // Quick budget preset chips
+    const bChip = e.target.closest('[data-set-budget]');
+    if (bChip) {
+      $('#quickBudgetInput').value = bChip.dataset.setBudget;
+      $('#quickBudgetInput').focus();
+      return;
+    }
+
+    // Auth mode tabs (Log In / Create Account)
+    const authTab = e.target.closest('.auth-tab');
+    if (authTab && authTab.dataset.authMode) {
+      setAuthMode(authTab.dataset.authMode);
+      return;
+    }
+
+    // Show/Hide password toggle inside Auth screen
+    const pwBtn = e.target.closest('[data-toggle-pw]');
+    if (pwBtn) {
+      const target = document.getElementById(pwBtn.dataset.togglePw);
+      if (target) {
+        const show = target.type === 'password';
+        target.type = show ? 'text' : 'password';
+        pwBtn.textContent = show ? 'Hide' : 'Show';
+        pwBtn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+      }
+      return;
+    }
+
+    // Delete custom category
+    const delCat = e.target.closest('[data-del-cat]');
+    if (delCat) {
+      const id = delCat.dataset.delCat;
+      const cat = getCategory(id);
+      const ok = await openConfirmDialog({
+        title: `Delete "${cat.name}"?`,
+        message: 'Existing expenses in this category will remain saved under Other.',
+        confirmLabel: 'Delete Category',
+        danger: true,
+      });
+      if (!ok) return;
+      state.categories = state.categories.filter((c) => c.id !== id);
+      await deleteCategoryById(id);
+      mirrorToFallback(state);
+      removeCategory(id).catch(() => {});
+      render();
+      showToast(`Deleted category "${cat.name}"`);
+      return;
+    }
+
+    // Nav buttons
+    const navBtn = e.target.closest('.nav-item, .bnav-item');
+    if (navBtn && navBtn.dataset.view) {
+      switchView(navBtn.dataset.view);
+      return;
+    }
+
+    // Action buttons
+    const actEl = e.target.closest('[data-action]');
+    if (!actEl) return;
+    const action = actEl.dataset.action;
+
+    switch (action) {
+      case 'open-add':
+        openExpenseModal(null);
+        break;
+      case 'close-modal':
+        closeExpenseModal();
+        break;
+      case 'delete-editing': {
+        const id = $('#expId').value;
+        if (id) deleteExpenseWithUndo(id);
+        break;
+      }
+      case 'open-cat-modal':
+        openCategoryModal();
+        break;
+      case 'close-cat-modal':
+        closeCategoryModal();
+        break;
+      case 'close-confirm-modal':
+        closeConfirmModal(false);
+        break;
+      case 'toggle-privacy':
+        state.settings.hideAmounts = !state.settings.hideAmounts;
+        applyPrivacy();
+        await saveSettings(state.settings);
+        mirrorToFallback(state);
+        pushSettings(state.settings).catch(() => {});
+        render();
+        break;
+      case 'open-auth':
+        openAuthOverlay({ allowClose: true, mode: 'login' });
+        break;
+      case 'close-auth':
+        closeAuthOverlay();
+        break;
+      case 'auth-continue-guest':
+        state.cloud.guestMode = true;
+        closeAuthOverlay();
+        showToast('Using offline mode on this device only');
+        break;
+      case 'auth-forgot': {
+        const email = sanitizeString($('#loginEmail')?.value, 120);
+        if (!email) {
+          showAuthAlert('Enter your email above first, then click Forgot password?.', 'info');
+          $('#loginEmail')?.focus();
+          break;
+        }
+        try {
+          await sendPasswordReset(email);
+          showAuthAlert(`Password reset link sent to ${email}. Check your inbox & spam folder.`, 'success');
+        } catch (err) {
+          showAuthAlert(friendlyAuthError(err));
+        }
+        break;
+      }
+      case 'cloud-sign-in':
+        try {
+          await signInWithGoogle();
+        } catch (err) {
+          const msg = isCloudConfigured()
+            ? friendlyAuthError(err)
+            : 'Cloud server is not connected yet. Add your Firebase config in js/firebase-config.js.';
+          showAuthAlert(msg);
+          showToast(msg);
+        }
+        break;
+      case 'cloud-sign-out': {
+        const choice = await openConfirmDialog({
+          title: 'Sign Out?',
+          message:
+            'Your data is safely stored in your private cloud account. On a shared phone or laptop, choose "Sign Out & Clear Cache" to remove your offline copy from this browser.',
+          confirmLabel: 'Sign Out & Clear Cache',
+          altLabel: 'Sign Out Only',
+          cancelLabel: 'Cancel',
+          danger: true,
+        });
+        if (!choice) break;
+        const oldUid = state.cloud.user?.uid;
+        await signOutCloud();
+        if (choice === true && oldUid) {
+          await clearScopeData(oldUid);
+        }
+        state.cloud.user = null;
+        state.cloud.guestMode = false;
+        state.cloud.guestPendingCount = 0;
+        setActiveScope(null);
+        resetInMemoryData();
+        applyTheme(state.settings.theme);
+        applyPrivacy();
+        render();
+        openAuthOverlay({ allowClose: !isCloudConfigured(), mode: 'login', info: 'Signed out safely. Your data remains private.' });
+        break;
+      }
+      case 'cloud-sync-now':
+        try {
+          const res = await syncOwnScopeToCloud(state.expenses, state.categories, state.settings);
+          showToast(res.uploaded > 0 ? `Synced ${res.uploaded} new item(s) to Cloud!` : 'All data is already synced');
+        } catch {
+          showToast('Sync failed — check connection & Firestore rules');
+        }
+        break;
+      case 'import-guest-data': {
+        if (!state.cloud.user) break;
+        const guestExps = await readGuestExpensesForMigration();
+        if (!guestExps.length) {
+          state.cloud.guestPendingCount = 0;
+          renderSettings();
+          break;
+        }
+        const ok = await openConfirmDialog({
+          title: `Import ${guestExps.length} Local Entry${guestExps.length === 1 ? '' : 'ies'}?`,
+          message: 'Only import these if they belong to YOU. They will be moved into your private account and cleared from offline guest storage.',
+          confirmLabel: 'Import to My Account',
+        });
+        if (!ok) break;
+        const map = new Map(state.expenses.map((e) => [e.id, e]));
+        for (const e of guestExps) map.set(e.id, e);
+        state.expenses = [...map.values()];
+        await replaceAllData({ expenses: state.expenses, categories: state.categories, settings: state.settings });
+        await pushExpensesBatch(guestExps).catch(() => {});
+        await clearScopeData(null);
+        state.cloud.guestPendingCount = 0;
+        render();
+        showToast(`Imported ${guestExps.length} entries into your private account!`);
+        break;
+      }
+      case 'open-budget-modal':
+        openBudgetModal();
+        break;
+      case 'close-budget-modal':
+        closeBudgetModal();
+        break;
+      case 'clear-budget':
+        state.settings.monthlyBudget = 0;
+        await saveSettings(state.settings);
+        mirrorToFallback(state);
+        closeBudgetModal();
+        render();
+        showToast('Monthly limit removed');
+        break;
+      case 'prev-month':
+        changeMonth(-1);
+        break;
+      case 'next-month':
+        changeMonth(1);
+        break;
+      case 'this-month':
+        state.year = now.getFullYear();
+        state.month = now.getMonth();
+        state.filters.dayDate = '';
+        render();
+        break;
+      case 'toggle-theme':
+        state.settings.theme = state.settings.theme === 'dark' ? 'light' : 'dark';
+        applyTheme(state.settings.theme);
+        await saveSettings(state.settings);
+        mirrorToFallback(state);
+        pushSettings(state.settings).catch(() => {});
+        if (state.view === 'settings') renderSettings();
+        break;
+      case 'go-view':
+        switchView(actEl.dataset.view);
+        break;
+      case 'go-budget':
+        switchView('settings');
+        setTimeout(() => $('#settingBudget')?.focus(), 120);
+        break;
+      case 'save-budget': {
+        const val = Math.max(0, Number($('#settingBudget').value) || 0);
+        state.settings.monthlyBudget = val;
+        await saveSettings(state.settings);
+        mirrorToFallback(state);
+        pushSettings(state.settings).catch(() => {});
+        showToast(val > 0 ? `Monthly budget set to ${formatMoney(val, state.settings.currency)}` : 'Monthly budget removed');
+        render();
+        break;
+      }
+      case 'clear-filters':
+        state.filters = { query: '', category: 'all', payment: 'all', sort: 'newest', dayDate: '' };
+        renderHistory();
+        break;
+      case 'clear-day-filter':
+        state.filters.dayDate = '';
+        renderHistory();
+        break;
+      case 'export-month-csv': {
+        const list = getFilteredHistory();
+        if (!list.length) {
+          showToast('No expenses to export');
+          return;
+        }
+        const key = getMonthKey(state.year, state.month);
+        downloadTextFile(`pocketry-${key}.csv`, expensesToCSV(list, state.categories), 'text/csv;charset=utf-8');
+        showToast('CSV exported');
+        break;
+      }
+      case 'export-all-csv': {
+        if (!state.expenses.length) {
+          showToast('No expenses to export yet');
+          return;
+        }
+        downloadTextFile(`pocketry-all-${getTodayISO()}.csv`, expensesToCSV(state.expenses, state.categories), 'text/csv;charset=utf-8');
+        showToast('All expenses exported as CSV');
+        break;
+      }
+      case 'export-json':
+        await exportFullJSON();
+        break;
+      case 'import-json':
+        $('#importFileInput').click();
+        break;
+      case 'load-demo': {
+        const demo = buildDemoExpenses(state.year, state.month);
+        state.expenses.push(...demo);
+        await saveExpensesBulk(demo);
+        mirrorToFallback(state);
+        pushExpensesBatch(demo).catch(() => {});
+        await refreshStorageEstimate();
+        render();
+        showToast('Loaded demo data for this month & last month!');
+        break;
+      }
+      case 'wipe-all': {
+        const ok = await openConfirmDialog({
+          title: 'Delete All Expenses?',
+          message: 'This permanently removes every saved expense on this device' + (state.cloud.user ? ' and in your cloud account' : '') + '. Download a JSON backup first if you want a copy.',
+          confirmLabel: 'Delete All',
+          danger: true,
+          requireText: 'DELETE',
+        });
+        if (ok) {
+          state.expenses = [];
+          await clearAllExpensesOnly();
+          mirrorToFallback(state);
+          await clearCloudExpenses().catch(() => {});
+          await refreshStorageEstimate();
+          render();
+          showToast('All expenses deleted');
+        }
+        break;
+      }
+      case 'install-app': {
+        if (!state.deferredInstallPrompt) return;
+        state.deferredInstallPrompt.prompt();
+        const choice = await state.deferredInstallPrompt.userChoice;
+        if (choice.outcome === 'accepted') {
+          showToast('Pocketry installed!');
+        }
+        state.deferredInstallPrompt = null;
+        updateInstallUI();
+        break;
+      }
+      case 'dismiss-install':
+        state.settings.installDismissed = true;
+        await saveSettings(state.settings);
+        updateInstallUI();
+        break;
+    }
+  });
+
+  // Backdrop click closes modals
+  $('#expenseModal')?.addEventListener('click', (e) => {
+    if (e.target.id === 'expenseModal') closeExpenseModal();
+  });
+  $('#categoryModal')?.addEventListener('click', (e) => {
+    if (e.target.id === 'categoryModal') closeCategoryModal();
+  });
+  $('#budgetModal')?.addEventListener('click', (e) => {
+    if (e.target.id === 'budgetModal') closeBudgetModal();
+  });
+  $('#confirmModal')?.addEventListener('click', (e) => {
+    if (e.target.id === 'confirmModal') closeConfirmModal(false);
+  });
+
+  // Safe image fallback listeners (no inline onerror handlers, CSP compliant)
+  document.querySelectorAll('img[data-fallback-src]').forEach((img) => {
+    img.addEventListener(
+      'error',
+      () => {
+        const fb = img.dataset.fallbackSrc;
+        if (fb && img.getAttribute('src') !== fb) img.setAttribute('src', fb);
+      },
+      { once: true },
+    );
+  });
+
+  // Forms
+  $('#expenseForm')?.addEventListener('submit', handleExpenseSubmit);
+  $('#categoryForm')?.addEventListener('submit', handleCategorySubmit);
+  $('#budgetForm')?.addEventListener('submit', handleBudgetSubmit);
+
+  $('#loginForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!isCloudConfigured()) {
+      showAuthAlert('Cloud server is not connected yet. Add your Firebase config in js/firebase-config.js first.', 'info');
+      return;
+    }
+    const email = sanitizeString($('#loginEmail').value, 120);
+    const password = $('#loginPassword').value;
+    const btn = $('#loginSubmitBtn');
+    btn.disabled = true;
+    btn.textContent = 'Logging in…';
+    showAuthAlert('');
+    try {
+      await signInWithEmail(email, password);
+      $('#loginForm').reset();
+    } catch (err) {
+      showAuthAlert(friendlyAuthError(err));
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Log In';
+    }
+  });
+
+  $('#signupForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!isCloudConfigured()) {
+      showAuthAlert('Cloud server is not connected yet. Add your Firebase config in js/firebase-config.js first.', 'info');
+      return;
+    }
+    const name = sanitizeString($('#signupName').value, 40);
+    const email = sanitizeString($('#signupEmail').value, 120);
+    const password = $('#signupPassword').value;
+    const confirmPw = $('#signupConfirm').value;
+    if (password.length < 6) {
+      showAuthAlert('Password must be at least 6 characters long.');
+      return;
+    }
+    if (password !== confirmPw) {
+      showAuthAlert('Passwords do not match. Please check and try again.');
+      return;
+    }
+    const btn = $('#signupSubmitBtn');
+    btn.disabled = true;
+    btn.textContent = 'Creating account…';
+    showAuthAlert('');
+    try {
+      await signUpWithEmail(name, email, password);
+      $('#signupForm').reset();
+      showToast('Welcome to Pocketry! Your private account is ready.');
+    } catch (err) {
+      showAuthAlert(friendlyAuthError(err));
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Create Private Account';
+    }
+  });
+
+  // Import file input
+  $('#importFileInput')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    await handleImportJSON(file);
+    e.target.value = '';
+  });
+
+  // Keyboard shortcuts
+  document.addEventListener('keydown', (e) => {
+    const authOpen = !$('#authOverlay')?.classList.contains('hidden');
+    if (e.key === 'Escape') {
+      closeExpenseModal();
+      closeCategoryModal();
+      closeBudgetModal();
+      closeConfirmModal(false);
+      if (authOpen && !$('#authCloseBtn')?.classList.contains('hidden')) closeAuthOverlay();
+      return;
+    }
+    if (authOpen) return;
+    const tag = document.activeElement?.tagName;
+    if ((e.key === 'n' || e.key === 'N') && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
+      e.preventDefault();
+      openExpenseModal(null);
+    }
+  });
+
+  // PWA install prompt
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    state.deferredInstallPrompt = e;
+    updateInstallUI();
+  });
+
+  window.addEventListener('appinstalled', () => {
+    state.deferredInstallPrompt = null;
+    updateInstallUI();
+    showToast('Pocketry installed on your device!');
+  });
+
+  window.addEventListener('online', updateOnlineUI);
+  window.addEventListener('offline', updateOnlineUI);
+}
+
+async function registerServiceWorker() {
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    try {
+      await navigator.serviceWorker.register('./sw.js');
+    } catch {
+      // SW optional during non-secure preview
+    }
+  }
+}
+
+async function init() {
+  bindEvents();
+  updateOnlineUI();
+
+  // Start in guest scope until an authenticated user confirms their identity
+  setActiveScope(null);
+  const data = await loadAllData();
+  state.expenses = data.expenses;
+  state.categories = data.categories;
+  state.settings = data.settings;
+  state.storage.usingFallback = data.usingFallback;
+
+  applyTheme(state.settings.theme);
+  applyPrivacy();
+
+  const persistRes = await requestPersistentStorage();
+  state.storage.persisted = persistRes.persisted;
+  await refreshStorageEstimate();
+
+  render();
+  updateInstallUI();
+  registerServiceWorker();
+
+  // Initialize multi-user Firebase Auth & per-user Firestore Sync (when configured)
+  initCloud({
+    onStatusChange: ({ status, user, message }) => {
+      state.cloud.status = status;
+      state.cloud.user = user || null;
+      state.cloud.message = message || '';
+      updateStorageBadge();
+      if (state.view === 'settings') renderSettings();
+    },
+    onSignedIn: async (user) => {
+      // Strictly isolate local cache per UID before loading any data
+      resetInMemoryData();
+      setActiveScope(user.uid);
+      const userLocal = await loadAllData();
+      state.expenses = userLocal.expenses;
+      state.categories = userLocal.categories;
+      state.settings = userLocal.settings;
+      state.storage.usingFallback = userLocal.usingFallback;
+      state.cloud.guestMode = false;
+      state.cloud.guestPendingCount = await peekGuestExpenseCount();
+
+      applyTheme(state.settings.theme);
+      applyPrivacy();
+      closeAuthOverlay();
+      await refreshStorageEstimate();
+      render();
+
+      try {
+        await syncOwnScopeToCloud(state.expenses, state.categories, state.settings);
+      } catch {
+        // Non-fatal — snapshot listener handles live sync
+      }
+    },
+    onSignedOut: async () => {
+      if (!state.cloud.guestMode && isCloudConfigured()) {
+        resetInMemoryData();
+        setActiveScope(null);
+        render();
+        openAuthOverlay({ allowClose: false, mode: 'login' });
+      }
+    },
+    onExpensesSnapshot: async (list) => {
+      if (!state.cloud.user) return;
+      state.expenses = list;
+      await replaceAllData({ expenses: state.expenses, categories: state.categories, settings: state.settings }).catch(() => {});
+      render();
+    },
+    onCategoriesSnapshot: async (list) => {
+      if (!state.cloud.user) return;
+      list.sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
+      state.categories = list;
+      await replaceAllData({ expenses: state.expenses, categories: state.categories, settings: state.settings }).catch(() => {});
+      render();
+    },
+    onSettingsSnapshot: async (settings) => {
+      if (!state.cloud.user) return;
+      state.settings = { ...state.settings, ...settings };
+      applyTheme(state.settings.theme);
+      applyPrivacy();
+      await saveSettings(state.settings);
+      mirrorToFallback(state);
+      render();
+    },
+  });
+}
+
+init();
