@@ -71,6 +71,10 @@
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>
           <span>Install App</span>
         </button>
+        <div class="storage-badge" id="sidebarStorageBadge" title="All data is stored privately">
+          <span class="dot"></span>
+          <span id="sidebarStorageText">Local Storage Active</span>
+        </div>
       </div>
     </aside>
 
@@ -242,11 +246,6 @@
           <label>Category <span class="req">*</span></label>
           <div class="category-picker" id="categoryPicker" role="radiogroup" aria-label="Choose category"></div>
           <input type="hidden" id="expCategory" required />
-        </div>
-
-        <div class="form-group hidden" id="expOtherCatWrap">
-          <label for="expOtherCat">Specify category <span class="req">*</span></label>
-          <input type="text" id="expOtherCat" maxlength="32" placeholder="e.g. Laundry, Repairs, Gifts, Donation" />
         </div>
 
         <div class="form-row">
@@ -536,11 +535,6 @@
               <option value="Wallet">Wallet</option>
             </select>
           </div>
-        </div>
-
-        <div class="form-group hidden" id="revOtherCatWrap">
-          <label for="revOtherCat">Specify category <span class="req">*</span></label>
-          <input type="text" id="revOtherCat" maxlength="32" placeholder="e.g. Laundry, Repairs, Gifts, Donation" />
         </div>
 
         <div class="form-group">
