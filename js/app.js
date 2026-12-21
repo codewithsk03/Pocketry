@@ -1,5 +1,4 @@
 import {
-  buildDemoExpenses,
   CURRENCIES,
   DEFAULT_CATEGORIES,
   downloadTextFile,
@@ -42,7 +41,6 @@ import {
   requestPersistentStorage,
   saveCategory,
   saveExpense,
-  saveExpensesBulk,
   saveProfile,
   saveSettings,
   setActiveScope,
@@ -702,7 +700,6 @@ function renderEmptyMonth() {
       <p>Start logging every daily expense with date, where you spent it, and category — everything stays safely on your device.</p>
       <div class="empty-actions">
         <button type="button" class="btn btn-primary" data-action="open-add">+ Add First Expense</button>
-        ${state.expenses.length === 0 ? `<button type="button" class="btn btn-secondary" data-action="load-demo">Try Demo Data</button>` : ''}
       </div>
     </div>
   `;
@@ -2681,17 +2678,6 @@ function bindEvents() {
       case 'import-json':
         $('#importFileInput').click();
         break;
-      case 'load-demo': {
-        const demo = buildDemoExpenses(state.year, state.month);
-        state.expenses.push(...demo);
-        await saveExpensesBulk(demo);
-        mirrorToFallback(state);
-        pushExpensesBatch(demo).catch(() => {});
-        await refreshStorageEstimate();
-        render();
-        showToast('Loaded demo data for this month & last month!');
-        break;
-      }
       case 'wipe-all': {
         const ok = await openConfirmDialog({
           title: 'Delete All Expenses?',
