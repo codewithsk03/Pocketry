@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pocketry-v31';
+const CACHE_NAME = 'pocketry-v32';
 const ASSETS = [
   './',
   './index.html',
@@ -50,9 +50,16 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first for HTML navigations so fresh updates always show on first load when online
-  const isNav = request.mode === 'navigate' || reqUrl.pathname.endsWith('.html') || reqUrl.pathname === '/';
-  if (isNav) {
+  // Network-first for HTML, JS, CSS, and manifest so updates ALWAYS appear on first reload when online
+  const isCodeOrNav =
+    request.mode === 'navigate' ||
+    reqUrl.pathname === '/' ||
+    reqUrl.pathname.endsWith('.html') ||
+    reqUrl.pathname.endsWith('.js') ||
+    reqUrl.pathname.endsWith('.css') ||
+    reqUrl.pathname.endsWith('.webmanifest');
+
+  if (isCodeOrNav) {
     event.respondWith(
       fetch(request)
         .then((res) => {
@@ -66,18 +73,10 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // Cache-first for static images/icons (fast load, offline-ready)
   event.respondWith(
     caches.match(request).then((cached) => {
-      if (cached) {
-        fetch(request)
-          .then((res) => {
-            if (res && res.ok && res.type === 'basic') {
-              caches.open(CACHE_NAME).then((cache) => cache.put(request, res.clone()));
-            }
-          })
-          .catch(() => {});
-        return cached;
-      }
+      if (cached) return cached;
       return fetch(request)
         .then((res) => {
           if (res && res.ok && res.type === 'basic') {
