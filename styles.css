@@ -1596,6 +1596,12 @@ button, input, select {
   border-color: color-mix(in srgb, var(--danger) 35%, var(--border));
 }
 
+#personalDetailsCard.card-focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  transition: border-color 0.25s, box-shadow 0.25s;
+}
+
 /* Multi-User Auth Screen */
 .auth-overlay {
   position: fixed;
@@ -1829,11 +1835,30 @@ button, input, select {
 .sidebar-account {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 8px 9px;
+  gap: 6px;
+  padding: 5px 6px;
   border-radius: 13px;
   background: var(--bg);
   border: 1px solid var(--border);
+}
+
+.account-profile-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border: none;
+  background: transparent;
+  padding: 4px;
+  border-radius: 9px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.14s;
+}
+
+.account-profile-btn:hover {
+  background: var(--bg-subtle);
 }
 
 .account-avatar {
@@ -2420,6 +2445,7 @@ button, input, select {
   bottom: 0;
   background: var(--bg-elevated);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
@@ -2430,7 +2456,9 @@ button, input, select {
 
 .modal-actions-right {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
+  margin-left: auto;
 }
 
 /* Bottom Navigation (Mobile) */
