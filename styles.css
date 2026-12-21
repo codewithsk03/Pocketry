@@ -1850,41 +1850,74 @@ button, input, select {
   background: color-mix(in srgb, var(--accent-soft) 75%, var(--bg-elevated));
 }
 
-.scan-top-row {
+.scan-header-row {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.scan-title {
+  font-size: 0.82rem;
+  font-weight: 750;
+  color: var(--text);
+}
+
+.scan-actions-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: 8px;
 }
 
 .scan-trigger {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 7px;
+  width: 100%;
   border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
   background: var(--bg-elevated);
   color: var(--text);
-  padding: 7px 12px;
+  padding: 8px 10px;
   border-radius: 10px;
-  font-size: 0.83rem;
+  font-size: 0.81rem;
   font-weight: 700;
   cursor: pointer;
   transition: background 0.14s, transform 0.1s;
+  white-space: nowrap;
+}
+
+.scan-trigger.camera {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #faf6ee;
+}
+
+[data-theme="dark"] .scan-trigger.camera {
+  color: #1c140e;
 }
 
 .scan-trigger:hover {
-  background: var(--bg-subtle);
+  filter: brightness(0.97);
 }
 
 .scan-trigger:active {
   transform: scale(0.98);
 }
 
-.scan-hint {
+.scan-drop-hint {
+  margin-top: 7px;
   font-size: 0.72rem;
   color: var(--text-muted);
+  text-align: center;
+}
+
+.scan-hint {
+  font-size: 0.7rem;
+  color: var(--text-muted);
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .scan-status {
