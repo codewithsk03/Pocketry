@@ -122,43 +122,6 @@ const VIEW_TITLES = {
 
 const $ = (sel) => document.querySelector(sel);
 
-const OTHER_TAG_RE = /^\[Category:\s*([^\]]{1,32})\]\s*/i;
-
-function packNoteWithOther(categoryId, customCat, rawNote) {
-  const note = sanitizeString(rawNote, 160);
-  if (categoryId === 'other') {
-    const label = sanitizeString(customCat, 32);
-    if (label) {
-      const prefix = `[Category: ${label}]`;
-      const avail = Math.max(0, 160 - prefix.length - (note ? 1 : 0));
-      return note ? `${prefix} ${note.slice(0, avail)}`.trim() : prefix;
-    }
-  }
-  return note;
-}
-
-function unpackNoteOther(note) {
-  const raw = String(note || '');
-  const m = OTHER_TAG_RE.exec(raw);
-  if (m) {
-    return {
-      customCat: sanitizeString(m[1], 32),
-      cleanNote: raw.slice(m[0].length).trim(),
-    };
-  }
-  return { customCat: '', cleanNote: raw.trim() };
-}
-
-function toggleOtherCategoryField(catId, wrapId, inputId) {
-  const wrap = $(wrapId);
-  const input = $(inputId);
-  if (!wrap || !input) return;
-  const isOther = catId === 'other';
-  wrap.classList.toggle('hidden', !isOther);
-  input.required = isOther;
-  if (!isOther) input.value = '';
-}
-
 function getCategoryMap() {
   return new Map(state.categories.map((c) => [c.id, c]));
 }
@@ -510,7 +473,7 @@ function openAuthOverlay({ allowClose = false, mode = 'login', info = '' } = {})
   if (info) {
     showAuthAlert(info, 'info');
   } else if (!configured) {
-    showAuthAlert('Account sign-in is currently unavailable. You can continue offline on this device.', 'info');
+    showAuthAlert('Cloud server is not connected yet. Paste your Firebase config in js/firebase-config.js to activate multi-user accounts.', 'info');
   }
   $('#authOverlay')?.classList.remove('hidden');
 }
@@ -536,58 +499,107 @@ function resetInMemoryData() {
 
 function updateStorageBadge() {
   updateSidebarAccount();
+  const badgeText = $('#sidebarStorageText');
+  const dot = $('#sidebarStorageBadge .dot');
+  if (!badgeText) return;
+  const cStatus = state.cloud.status;
+  if (cStatus === 'synced' && state.cloud.user) {
+    badgeText.textContent = `Cloud Synced · ${state.expenses.length}`;
+    if (dot) dot.style.background = 'var(--success)';
+  } else if (cStatus === 'syncing') {
+    badgeText.textContent = 'Syncing to Cloud…';
+    if (dot) dot.style.background = 'var(--honey)';
+  } else if (cStatus === 'offline' && state.cloud.user) {
+    badgeText.textContent = `Offline · ${state.expenses.length} queued`;
+    if (dot) dot.style.background = 'var(--honey)';
+  } else if (cStatus === 'error') {
+    badgeText.textContent = 'Cloud Sync Error';
+    if (dot) dot.style.background = 'var(--danger)';
+  } else if (state.storage.usingFallback) {
+    badgeText.textContent = `Local Backup (${state.expenses.length})`;
+    if (dot) dot.style.background = 'var(--accent)';
+  } else if (state.storage.persisted) {
+    badgeText.textContent = `Protected · ${state.expenses.length} saved`;
+    if (dot) dot.style.background = 'var(--success)';
+  } else {
+    badgeText.textContent = `Saved on device (${state.expenses.length})`;
+    if (dot) dot.style.background = 'var(--accent)';
+  }
 }
 
 function renderCloudCard() {
   const { status, user, message, guestPendingCount } = state.cloud;
+  let pillCls = 'standard';
+  let pillText = 'Setup Needed';
+  let bodyHtml = '';
 
-  if (user) {
-    const pillCls = status === 'synced' ? '' : 'standard';
-    const pillText =
+  if (status === 'unconfigured') {
+    bodyHtml = `
+      <p class="muted" style="margin:0 0 10px;font-size:0.86rem">
+        Multi-user <strong>Login / Sign Up</strong> &amp; private cloud storage are built in. Connect your <strong>Firebase</strong> project so every user gets their own strictly private account.
+      </p>
+      <ol class="install-steps" style="margin-bottom:12px">
+        <li>In <strong>Firebase Console</strong>, enable <strong>Authentication → Email/Password &amp; Google</strong> and create a <strong>Firestore Database</strong>.</li>
+        <li>Paste your <code>firebaseConfig</code> into <code>js/firebase-config.js</code>.</li>
+        <li>Publish <code>firestore.rules</code> so every user can only see their own data.</li>
+      </ol>
+      <button type="button" class="btn btn-secondary btn-sm" data-action="open-auth">Preview Login / Sign Up Screen</button>
+    `;
+  } else if (user) {
+    pillCls = status === 'synced' ? '' : 'standard';
+    pillText =
       status === 'synced'
-        ? '● Synced'
+        ? '● Synced Private'
         : status === 'syncing'
           ? '● Syncing…'
           : status === 'offline'
-            ? '● Offline'
+            ? '● Offline (Cached)'
             : '● Attention';
     const initial = (user.displayName || user.email || 'U').charAt(0).toUpperCase();
-    return `
-      <div class="card">
-        <div class="card-header">
-          <h3 class="card-title">Account</h3>
-          <span class="status-pill ${pillCls}">${escapeHtml(pillText)}</span>
+    bodyHtml = `
+      <div class="cloud-user-row">
+        ${user.photoURL ? `<img src="${escapeHtml(user.photoURL)}" alt="" class="cloud-avatar" width="38" height="38" referrerpolicy="no-referrer" />` : `<div class="cloud-avatar fallback">${escapeHtml(initial)}</div>`}
+        <div class="cloud-user-meta">
+          <strong>${escapeHtml(user.displayName || 'Account')}</strong>
+          <span>${escapeHtml(user.email || '')}</span>
         </div>
-        <div class="cloud-user-row">
-          ${user.photoURL ? `<img src="${escapeHtml(user.photoURL)}" alt="" class="cloud-avatar" width="38" height="38" referrerpolicy="no-referrer" />` : `<div class="cloud-avatar fallback">${escapeHtml(initial)}</div>`}
-          <div class="cloud-user-meta">
-            <strong>${escapeHtml(user.displayName || 'Account')}</strong>
-            <span>${escapeHtml(user.email || '')}</span>
-          </div>
-        </div>
-        ${message ? `<p style="margin:8px 0 0;font-size:0.8rem;color:var(--danger)">${escapeHtml(message)}</p>` : ''}
-        ${guestPendingCount > 0 ? `
-          <div style="margin-top:10px;padding:10px 12px;border-radius:12px;background:var(--accent-soft);font-size:0.82rem;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-            <span>Found <strong>${guestPendingCount}</strong> local entry${guestPendingCount === 1 ? '' : 'ies'} on this device.</span>
-            <button type="button" class="btn btn-primary btn-sm" data-action="import-guest-data">Import to My Account</button>
-          </div>` : ''}
-        <div class="backup-buttons" style="margin-top:12px">
-          <button type="button" class="btn btn-primary btn-sm" data-action="cloud-sync-now">Sync Now</button>
-          <button type="button" class="btn btn-secondary btn-sm" data-action="cloud-sign-out">Sign Out</button>
-        </div>
+      </div>
+      <p class="muted" style="margin:8px 0 0;font-size:0.79rem">
+        🔒 Account isolated — your expenses are strictly private to this login (even on shared devices).
+      </p>
+      ${message ? `<p style="margin:8px 0 0;font-size:0.8rem;color:var(--danger)">${escapeHtml(message)}</p>` : ''}
+      ${guestPendingCount > 0 ? `
+        <div style="margin-top:10px;padding:10px 12px;border-radius:12px;background:var(--accent-soft);font-size:0.82rem;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+          <span>Found <strong>${guestPendingCount}</strong> local offline entry${guestPendingCount === 1 ? '' : 'ies'} on this device.</span>
+          <button type="button" class="btn btn-primary btn-sm" data-action="import-guest-data">Import to My Account</button>
+        </div>` : ''}
+      <div class="backup-buttons" style="margin-top:12px">
+        <button type="button" class="btn btn-primary btn-sm" data-action="cloud-sync-now">Sync Now</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-action="cloud-sign-out">Sign Out</button>
+      </div>
+    `;
+  } else {
+    pillCls = 'standard';
+    pillText = status === 'connecting' ? 'Connecting…' : 'Signed Out';
+    bodyHtml = `
+      <p class="muted" style="margin:0 0 12px;font-size:0.86rem">
+        Log in or create a private account so your expenses stay backed up online and synced across phone &amp; laptop.
+      </p>
+      ${message ? `<p style="margin:0 0 10px;font-size:0.8rem;color:var(--danger)">${escapeHtml(message)}</p>` : ''}
+      <div class="backup-buttons">
+        <button type="button" class="btn btn-primary btn-sm" data-action="open-auth">Log In / Create Account</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-action="cloud-sign-in">Continue with Google</button>
       </div>
     `;
   }
 
   return `
     <div class="card">
-      <div class="card-header" style="margin-bottom:10px">
-        <h3 class="card-title">Account</h3>
+      <div class="card-header">
+        <h3 class="card-title">Account &amp; Cloud Sync</h3>
+        <span class="status-pill ${pillCls}">${escapeHtml(pillText)}</span>
       </div>
-      <div class="backup-buttons">
-        <button type="button" class="btn btn-primary btn-sm" data-action="open-auth">Log In / Create Account</button>
-        ${status !== 'unconfigured' ? `<button type="button" class="btn btn-secondary btn-sm" data-action="cloud-sign-in">Continue with Google</button>` : ''}
-      </div>
+      ${bodyHtml}
     </div>
   `;
 }
@@ -625,17 +637,15 @@ function renderExpenseItem(e) {
   const cat = getCategory(e.category);
   const col = sanitizeColor(cat.color);
   const bgTint = `${col}1a`;
-  const { customCat, cleanNote } = unpackNoteOther(e.note);
-  const catBadge = e.category === 'other' && customCat ? `Other · ${customCat}` : cat.name;
   return `
     <button type="button" class="expense-item" data-edit-id="${escapeHtml(e.id)}">
       <div class="cat-avatar" style="background:${escapeHtml(bgTint)}">${escapeHtml(cat.emoji)}</div>
       <div class="exp-meta">
         <div class="exp-place">${escapeHtml(e.place)}</div>
         <div class="exp-sub">
-          <span class="pill-tag" style="color:${escapeHtml(col)};background:${escapeHtml(bgTint)}">${escapeHtml(catBadge)}</span>
+          <span class="pill-tag" style="color:${escapeHtml(col)};background:${escapeHtml(bgTint)}">${escapeHtml(cat.name)}</span>
           <span class="pill-tag">${escapeHtml(e.payment || 'UPI')}</span>
-          ${cleanNote ? `<span class="exp-note-inline">${escapeHtml(cleanNote)}</span>` : ''}
+          ${e.note ? `<span class="exp-note-inline">${escapeHtml(e.note)}</span>` : ''}
         </div>
       </div>
       <div class="exp-amount">${escapeHtml(fmtMoney(e.amount))}</div>
@@ -1181,6 +1191,10 @@ function renderInsights() {
 
 function renderSettings() {
   const container = $('#settingsContent');
+  const kbUsed = state.storage.usage ? (state.storage.usage / 1024).toFixed(1) : '—';
+  const lastBackup = state.settings.lastBackupAt
+    ? new Date(state.settings.lastBackupAt).toLocaleString('en-IN')
+    : 'Never backed up yet';
 
   const curOptions = CURRENCIES.map(
     (c) => `<option value="${escapeHtml(c.symbol)}" ${state.settings.currency === c.symbol ? 'selected' : ''}>${escapeHtml(c.label)}</option>`,
@@ -1250,13 +1264,35 @@ function renderSettings() {
 
       <div class="card">
         <div class="card-header">
-          <h3 class="card-title">Backup &amp; Export</h3>
+          <h3 class="card-title">Data Storage & Backup</h3>
+          <span class="status-pill ${state.storage.persisted ? '' : 'standard'}">
+            ${state.storage.persisted ? '● Persistent Storage' : '● Device Storage'}
+          </span>
         </div>
+        <p class="muted" style="margin:0 0 12px;font-size:0.86rem">
+          All expenses are stored locally on <strong>this device</strong> inside IndexedDB until you delete them.
+          Currently saved: <strong>${state.expenses.length} expense${state.expenses.length === 1 ? '' : 's'}</strong> · Approx size: <strong>${kbUsed} KB</strong> · Last backup: <strong>${escapeHtml(lastBackup)}</strong>.
+        </p>
         <div class="backup-buttons">
           <button type="button" class="btn btn-primary btn-sm" data-action="export-json">Download Full Backup (JSON)</button>
           <button type="button" class="btn btn-secondary btn-sm" data-action="import-json">Restore Backup (JSON)</button>
           <button type="button" class="btn btn-secondary btn-sm" data-action="export-all-csv">Export All (CSV / Excel)</button>
         </div>
+        <p class="muted" style="margin:12px 0 0;font-size:0.79rem">
+          Tip: Download a JSON backup once a month so even if you switch phones or reset Chrome, you can restore every single entry in 1 click.
+        </p>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">Install on Phone & Laptop (Chrome)</h3>
+          ${state.deferredInstallPrompt ? `<button type="button" class="btn btn-primary btn-sm" data-action="install-app">Install Now</button>` : ''}
+        </div>
+        <ol class="install-steps">
+          <li><strong>Android Phone (Chrome):</strong> Open this app URL in Chrome → tap the <strong>⋮ menu</strong> → choose <strong>“Add to Home screen”</strong> or <strong>“Install app”</strong>.</li>
+          <li><strong>Laptop (Chrome / Edge):</strong> Click the <strong>install icon (⊕ / computer+arrow)</strong> on the right side of the address bar → click <strong>Install</strong>.</li>
+          <li><strong>iPhone (Safari):</strong> Tap the <strong>Share icon</strong> → <strong>“Add to Home Screen”</strong>.</li>
+        </ol>
       </div>
 
       <div class="card danger-card">
@@ -1358,7 +1394,6 @@ function renderCategoryPicker(selectedId) {
       </button>`,
     )
     .join('');
-  toggleOtherCategoryField(chosen, '#expOtherCatWrap', '#expOtherCat');
 }
 
 let activePreviewUrl = '';
@@ -1626,7 +1661,6 @@ function openOcrReviewModal(parsed, previewUrl, detectedFields) {
     catSel.value = parsed.category && state.categories.some((c) => c.id === parsed.category)
       ? parsed.category
       : (state.categories[0]?.id || 'other');
-    toggleOtherCategoryField(catSel.value, '#revOtherCatWrap', '#revOtherCat');
   }
 
   const amtEl = $('#revAmount');
@@ -1679,9 +1713,6 @@ function applyOcrReviewToMainForm() {
   if ($('#revDate').value) $('#expDate').value = $('#revDate').value;
   if ($('#revPayment').value) $('#expPayment').value = $('#revPayment').value;
   if ($('#revCategory').value) renderCategoryPicker($('#revCategory').value);
-  if ($('#revCategory').value === 'other') {
-    $('#expOtherCat').value = $('#revOtherCat').value.trim();
-  }
   $('#expNote').value = $('#revNote').value.trim();
   closeOcrReviewModal();
   showToast('Details copied — tap Save Expense when ready');
@@ -1692,20 +1723,14 @@ async function handleOcrReviewSubmit(e) {
   const amount = sanitizeAmount($('#revAmount').value);
   const place = sanitizeString($('#revPlace').value, 80);
   const category = sanitizeString($('#revCategory').value, 80) || 'other';
-  const customCat = sanitizeString($('#revOtherCat')?.value, 32);
   const date = sanitizeDate($('#revDate').value);
   const payment = sanitizePayment($('#revPayment').value);
-  const note = packNoteWithOther(category, customCat, $('#revNote').value);
+  const note = sanitizeString($('#revNote').value, 160);
 
   if (amount === null || !place || !date) {
     showToast('Please enter a valid Amount, Place, and Date.');
     if (amount === null) $('#revAmount').classList.add('field-missing');
     if (!place) $('#revPlace').classList.add('field-missing');
-    return;
-  }
-  if (category === 'other' && !customCat) {
-    showToast('Please mention which Other category this is.');
-    $('#revOtherCat')?.focus();
     return;
   }
 
@@ -1813,14 +1838,10 @@ function openExpenseModal(editId = null) {
     $('#expAmount').value = exp.amount;
     $('#expPlace').value = exp.place;
     $('#expDate').value = exp.date;
-    const { customCat, cleanNote } = unpackNoteOther(exp.note);
     $('#expPayment').value = exp.payment || 'UPI';
-    $('#expNote').value = cleanNote;
+    $('#expNote').value = exp.note || '';
     $('#deleteExpenseBtn').classList.remove('hidden');
     renderCategoryPicker(exp.category);
-    if (exp.category === 'other' && customCat) {
-      $('#expOtherCat').value = customCat;
-    }
   } else {
     $('#expenseModalTitle').textContent = 'Add Expense';
     $('#saveExpenseBtn').textContent = 'Save Expense';
@@ -1857,18 +1878,12 @@ async function handleExpenseSubmit(e) {
   const amount = sanitizeAmount($('#expAmount').value);
   const place = sanitizeString($('#expPlace').value, 80);
   const category = sanitizeString($('#expCategory').value, 80) || 'other';
-  const customCat = sanitizeString($('#expOtherCat')?.value, 32);
   const date = sanitizeDate($('#expDate').value);
   const payment = sanitizePayment($('#expPayment').value);
-  const note = packNoteWithOther(category, customCat, $('#expNote').value);
+  const note = sanitizeString($('#expNote').value, 160);
 
   if (amount === null || !place || !date) {
     showToast('Please enter a valid amount, place, and date.');
-    return;
-  }
-  if (category === 'other' && !customCat) {
-    showToast('Please specify which Other category this is.');
-    $('#expOtherCat')?.focus();
     return;
   }
 
@@ -2293,7 +2308,7 @@ function bindEvents() {
         } catch (err) {
           const msg = isCloudConfigured()
             ? friendlyAuthError(err)
-            : 'Account sign-in is currently unavailable. You can continue offline on this device.';
+            : 'Cloud server is not connected yet. Add your Firebase config in js/firebase-config.js.';
           showAuthAlert(msg);
           showToast(msg);
         }
@@ -2535,14 +2550,11 @@ function bindEvents() {
   $('#categoryForm')?.addEventListener('submit', handleCategorySubmit);
   $('#budgetForm')?.addEventListener('submit', handleBudgetSubmit);
   $('#ocrReviewForm')?.addEventListener('submit', handleOcrReviewSubmit);
-  $('#revCategory')?.addEventListener('change', (e) => {
-    toggleOtherCategoryField(e.target.value, '#revOtherCatWrap', '#revOtherCat');
-  });
 
   $('#loginForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!isCloudConfigured()) {
-      showAuthAlert('Account sign-in is currently unavailable. You can continue offline on this device.', 'info');
+      showAuthAlert('Cloud server is not connected yet. Add your Firebase config in js/firebase-config.js first.', 'info');
       return;
     }
     const email = sanitizeString($('#loginEmail').value, 120);
@@ -2565,7 +2577,7 @@ function bindEvents() {
   $('#signupForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!isCloudConfigured()) {
-      showAuthAlert('Account sign-in is currently unavailable. You can continue offline on this device.', 'info');
+      showAuthAlert('Cloud server is not connected yet. Add your Firebase config in js/firebase-config.js first.', 'info');
       return;
     }
     const name = sanitizeString($('#signupName').value, 40);
