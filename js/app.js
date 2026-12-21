@@ -1395,15 +1395,10 @@ function renderSettings() {
       </div>
 
       <div class="card">
-        <div class="card-header">
-          <h3 class="card-title">Install on Phone & Laptop (Chrome)</h3>
+        <div class="card-header" style="margin-bottom:0">
+          <h3 class="card-title">Install on Phone &amp; Laptop (Chrome)</h3>
           <button type="button" class="btn btn-primary btn-sm" data-action="install-app">Install Now</button>
         </div>
-        <ol class="install-steps">
-          <li><strong>Android Phone (Chrome):</strong> Open this app URL in Chrome → tap the <strong>⋮ menu</strong> → choose <strong>“Add to Home screen”</strong> or <strong>“Install app”</strong>.</li>
-          <li><strong>Laptop (Chrome / Edge):</strong> Click the <strong>install icon (⊕ / computer+arrow)</strong> on the right side of the address bar → click <strong>Install</strong>.</li>
-          <li><strong>iPhone (Safari):</strong> Tap the <strong>Share icon</strong> → <strong>“Add to Home Screen”</strong>.</li>
-        </ol>
       </div>
 
       <div class="card danger-card">
