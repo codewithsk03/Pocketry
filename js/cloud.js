@@ -177,17 +177,22 @@ export async function initCloud(cbs = {}) {
         currentUser = mapUser(user);
 
         if (!currentUser) {
-          emitStatus('signed_out');
+          emitStatus('signed_out', { message: '' });
           callbacks.onSignedOut?.();
           return;
         }
 
-        emitStatus('syncing');
+        emitStatus('syncing', { message: '' });
+        try {
+          await user.getIdToken();
+        } catch {
+          // Proceed with cached token if offline
+        }
         if (typeof callbacks.onSignedIn === 'function') {
           await callbacks.onSignedIn(currentUser);
         }
-        // Only attach real-time snapshot listeners after the app switched local DB scope to this UID
-        attachListeners(currentUser.uid);
+        // Attach listeners if onSignedIn didn't already attach them
+        if (unsubs.length === 0) attachListeners(currentUser.uid);
       });
 
       return { configured: true };
@@ -220,9 +225,18 @@ function attachListeners(uid) {
           if (clean) list.push(clean);
         });
         callbacks.onExpensesSnapshot?.(list, { fromCache: snap.metadata.fromCache });
-        emitStatus(snap.metadata.fromCache ? 'offline' : 'synced');
+        emitStatus(snap.metadata.fromCache ? 'offline' : 'synced', { message: '' });
       },
-      () => emitStatus('error', { message: 'Expense sync blocked — check Firestore rules.' }),
+      (err) => {
+        const code = err?.code || 'unknown';
+        const msg =
+          code === 'permission-denied'
+            ? 'Sync blocked (permission-denied). Confirm Firestore Rules are published and refresh.'
+            : code === 'unavailable'
+              ? 'Server temporarily unavailable — offline copy is safe.'
+              : `Sync paused (${code}). Tap Sync Now to retry.`;
+        emitStatus('error', { message: msg });
+      },
     ),
   );
 
@@ -404,9 +418,18 @@ export async function replaceCloudData({ expenses, categories, settings }) {
  */
 export async function syncOwnScopeToCloud(userExpenses, userCategories, userSettings) {
   if (!fb || !currentUser) return { uploaded: 0 };
-  const { fsMod, db } = fb;
+  const { fsMod, db, auth } = fb;
   const uid = currentUser.uid;
-  emitStatus('syncing');
+  emitStatus('syncing', { message: '' });
+
+  // Refresh auth token before syncing so rules always receive a fresh UID claim
+  if (auth.currentUser) {
+    try {
+      await auth.currentUser.getIdToken(true);
+    } catch {
+      // Proceed if offline
+    }
+  }
 
   const cloudExpSnap = await fsMod.getDocs(fsMod.collection(db, 'users', uid, 'expenses'));
   const cloudExpIds = new Set(cloudExpSnap.docs.map((d) => d.id));
@@ -423,6 +446,9 @@ export async function syncOwnScopeToCloud(userExpenses, userCategories, userSett
     await pushSettings(userSettings);
   }
 
-  emitStatus('synced');
+  // Re-attach real-time listeners cleanly so Sync Now always recovers from a stopped listener
+  clearListeners();
+  attachListeners(uid);
+  emitStatus('synced', { message: '' });
   return { uploaded: missingExps.length };
 }
