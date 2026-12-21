@@ -1406,6 +1406,7 @@ function clearScanPreview() {
   const label = $('#scanStatusLabel');
   const bar = $('#scanBarFill');
   const input = $('#receiptFileInput');
+  const camInput = $('#cameraFileInput');
   if (wrap) wrap.classList.add('hidden');
   if (img) img.removeAttribute('src');
   if (label) {
@@ -1414,6 +1415,7 @@ function clearScanPreview() {
   }
   if (bar) bar.style.width = '0%';
   if (input) input.value = '';
+  if (camInput) camInput.value = '';
 }
 
 async function handleReceiptScan(file) {
@@ -1515,7 +1517,16 @@ function openExpenseModal(editId = null) {
   }
 
   modal.classList.remove('hidden');
-  setTimeout(() => $('#expAmount')?.focus(), 60);
+  // Always scroll modal form to the very top so the Scan/Upload/Camera box is immediately visible
+  form.scrollTop = 0;
+  setTimeout(() => {
+    form.scrollTop = 0;
+    try {
+      $('#expAmount')?.focus({ preventScroll: true });
+    } catch {
+      // Ignore on older browsers
+    }
+  }, 60);
 }
 
 function closeExpenseModal() {
@@ -1861,6 +1872,9 @@ function bindEvents() {
         break;
       case 'trigger-scan':
         $('#receiptFileInput')?.click();
+        break;
+      case 'trigger-camera':
+        $('#cameraFileInput')?.click();
         break;
       case 'clear-scan':
         clearScanPreview();
@@ -2259,8 +2273,12 @@ function bindEvents() {
   window.addEventListener('focus', checkDateRollover);
   setInterval(checkDateRollover, 60000);
 
-  // Payment screenshot OCR input, drag-and-drop & clipboard paste inside Add Expense modal
+  // Payment screenshot OCR input (Upload/Gallery, Live Camera, drag-and-drop & clipboard paste)
   $('#receiptFileInput')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (file) await handleReceiptScan(file);
+  });
+  $('#cameraFileInput')?.addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     if (file) await handleReceiptScan(file);
   });
