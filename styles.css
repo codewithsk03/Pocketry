@@ -1863,6 +1863,80 @@ button, input, select {
 
 .modal-sm { max-width: 400px; }
 
+/* Android/iOS Style Permission Sheet */
+.perm-sheet {
+  text-align: center;
+  padding-top: 24px;
+}
+
+.perm-icon-wrap {
+  width: 52px;
+  height: 52px;
+  border-radius: 16px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto 12px;
+}
+
+.perm-title {
+  margin: 0 0 6px;
+  font-size: 1.12rem;
+  font-weight: 800;
+}
+
+.perm-msg {
+  margin: 0 0 16px;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  line-height: 1.48;
+}
+
+.perm-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.perm-btn {
+  width: 100%;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  padding: 11px 14px;
+  border-radius: 13px;
+  font-size: 0.91rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.14s, transform 0.1s;
+}
+
+.perm-btn:hover {
+  background: var(--bg-subtle);
+}
+
+.perm-btn:active {
+  transform: scale(0.985);
+}
+
+.perm-btn.perm-primary {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #faf6ee;
+}
+
+[data-theme="dark"] .perm-btn.perm-primary {
+  color: #1c140e;
+}
+
+.perm-btn.perm-deny {
+  background: var(--danger-soft);
+  border-color: color-mix(in srgb, var(--danger) 25%, transparent);
+  color: var(--danger);
+}
+
 @keyframes slideUp {
   from { transform: translateY(28px); opacity: 0.7; }
   to { transform: translateY(0); opacity: 1; }
