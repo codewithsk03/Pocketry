@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pocketry-v15';
+const CACHE_NAME = 'pocketry-v16';
 const ASSETS = [
   './',
   './index.html',
@@ -45,8 +45,24 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Only handle same-origin HTTP(S) requests; never intercept cross-origin or browser-extension traffic
+  // Only handle same-origin HTTP(S) requests; never intercept cross-origin or extension traffic
   if (reqUrl.origin !== self.location.origin || (reqUrl.protocol !== 'https:' && reqUrl.protocol !== 'http:')) {
+    return;
+  }
+
+  // Network-first for HTML navigations so fresh updates always show on first load when online
+  const isNav = request.mode === 'navigate' || reqUrl.pathname.endsWith('.html') || reqUrl.pathname === '/';
+  if (isNav) {
+    event.respondWith(
+      fetch(request)
+        .then((res) => {
+          if (res && res.ok && res.type === 'basic') {
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, res.clone()));
+          }
+          return res;
+        })
+        .catch(() => caches.match(request).then((cached) => cached || caches.match('./index.html'))),
+    );
     return;
   }
 
