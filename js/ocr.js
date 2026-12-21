@@ -2,7 +2,8 @@ import { getTodayISO, pad2, sanitizeAmount, sanitizeDate, sanitizeString } from 
 
 const TESSERACT_CDN = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.esm.min.js';
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB
-const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/heic', 'image/heif']);
+const ALLOWED_EXT_RE = /\.(png|jpe?g|webp|heic|heif)$/i;
 
 const MONTHS = {
   jan: 1, january: 1,
@@ -232,8 +233,10 @@ export function parsePaymentReceiptText(rawText, categories = []) {
  */
 export async function scanPaymentScreenshot(file, categories = [], onProgress = () => {}) {
   if (!file) throw new Error('No screenshot selected.');
-  if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
-    throw new Error('Please upload a PNG, JPG, or WEBP screenshot.');
+  const mimeOk = file.type && ALLOWED_IMAGE_TYPES.has(file.type.toLowerCase());
+  const extOk = ALLOWED_EXT_RE.test(file.name || '');
+  if (!mimeOk && !extOk) {
+    throw new Error('Please choose a valid image (PNG, JPG, or WEBP).');
   }
   if (file.size > MAX_IMAGE_BYTES) {
     throw new Error('Screenshot is too large (max 10 MB).');
