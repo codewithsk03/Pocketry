@@ -499,32 +499,6 @@ function resetInMemoryData() {
 
 function updateStorageBadge() {
   updateSidebarAccount();
-  const badgeText = $('#sidebarStorageText');
-  const dot = $('#sidebarStorageBadge .dot');
-  if (!badgeText) return;
-  const cStatus = state.cloud.status;
-  if (cStatus === 'synced' && state.cloud.user) {
-    badgeText.textContent = `Cloud Synced · ${state.expenses.length}`;
-    if (dot) dot.style.background = 'var(--success)';
-  } else if (cStatus === 'syncing') {
-    badgeText.textContent = 'Syncing to Cloud…';
-    if (dot) dot.style.background = 'var(--honey)';
-  } else if (cStatus === 'offline' && state.cloud.user) {
-    badgeText.textContent = `Offline · ${state.expenses.length} queued`;
-    if (dot) dot.style.background = 'var(--honey)';
-  } else if (cStatus === 'error') {
-    badgeText.textContent = 'Cloud Sync Error';
-    if (dot) dot.style.background = 'var(--danger)';
-  } else if (state.storage.usingFallback) {
-    badgeText.textContent = `Local Backup (${state.expenses.length})`;
-    if (dot) dot.style.background = 'var(--accent)';
-  } else if (state.storage.persisted) {
-    badgeText.textContent = `Protected · ${state.expenses.length} saved`;
-    if (dot) dot.style.background = 'var(--success)';
-  } else {
-    badgeText.textContent = `Saved on device (${state.expenses.length})`;
-    if (dot) dot.style.background = 'var(--accent)';
-  }
 }
 
 function renderCloudCard() {
@@ -614,15 +588,11 @@ function updateInstallUI() {
     banner?.classList.add('hidden');
     return;
   }
-  if (state.deferredInstallPrompt) {
-    sidebarBtn?.classList.remove('hidden');
-    if (!state.settings.installDismissed) {
-      banner?.classList.remove('hidden');
-    } else {
-      banner?.classList.add('hidden');
-    }
+  // Always keep Install App button visible at the bottom of the sidebar
+  sidebarBtn?.classList.remove('hidden');
+  if (state.deferredInstallPrompt && !state.settings.installDismissed) {
+    banner?.classList.remove('hidden');
   } else {
-    sidebarBtn?.classList.add('hidden');
     banner?.classList.add('hidden');
   }
 }
@@ -2491,7 +2461,16 @@ function bindEvents() {
         break;
       }
       case 'install-app': {
-        if (!state.deferredInstallPrompt) return;
+        if (!state.deferredInstallPrompt) {
+          await openConfirmDialog({
+            title: 'Install Pocketry',
+            message:
+              'On Laptop (Chrome/Edge): click the install icon in the address bar. On Android (Chrome): tap ⋮ menu → Add to Home screen / Install app. On iPhone (Safari): tap Share → Add to Home Screen.',
+            confirmLabel: 'Got it',
+            cancelLabel: 'Close',
+          });
+          return;
+        }
         state.deferredInstallPrompt.prompt();
         const choice = await state.deferredInstallPrompt.userChoice;
         if (choice.outcome === 'accepted') {
