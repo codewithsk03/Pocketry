@@ -34,6 +34,7 @@ import {
   deleteExpenseById,
   getStorageEstimate,
   loadAllData,
+  loadProfile,
   mirrorToFallback,
   peekGuestExpenseCount,
   readGuestExpensesForMigration,
@@ -42,6 +43,7 @@ import {
   saveCategory,
   saveExpense,
   saveExpensesBulk,
+  saveProfile,
   saveSettings,
   setActiveScope,
 } from './db.js';
@@ -64,7 +66,7 @@ import {
   signUpWithEmail,
   syncOwnScopeToCloud,
 } from './cloud.js';
-import { renderDailyBarChart, renderDonutChart } from './charts.js';
+import { renderDailyBarChart, renderLineChart, renderPieChart } from './charts.js';
 import { scanPaymentScreenshot } from './ocr.js';
 
 function getNow() {
@@ -88,6 +90,17 @@ const state = {
     lastBackupAt: null,
     installDismissed: false,
     hideAmounts: false,
+  },
+  profile: {
+    name: '',
+    email: '',
+    phone: '',
+    age: '',
+    photo: '',
+  },
+  charts: {
+    barMode: 'daily', // independent: 'daily' | 'monthly'
+    lineMode: 'daily', // independent: 'daily' | 'monthly'
   },
   filters: {
     query: '',
@@ -181,14 +194,45 @@ function buildDailySeries(list) {
     byDay.set(dayNum, (byDay.get(dayNum) || 0) + (Number(e.amount) || 0));
   }
   const todayISO = getTodayISO();
+  const monthShort = new Date(state.year, state.month, 1).toLocaleDateString('en-IN', { month: 'short' });
   const series = [];
   for (let d = 1; d <= daysInMonth; d++) {
     const iso = `${state.year}-${pad2(state.month + 1)}-${pad2(d)}`;
     series.push({
       day: d,
+      label: String(d),
+      fullLabel: `${d} ${monthShort} ${state.year}`,
       date: iso,
       total: byDay.get(d) || 0,
       isToday: iso === todayISO,
+      highlight: iso === todayISO,
+    });
+  }
+  return series;
+}
+
+function buildMonthlySeries(count = 12) {
+  const liveNow = getNow();
+  const liveKey = getMonthKey(liveNow.getFullYear(), liveNow.getMonth());
+  const byMonth = new Map();
+  for (const e of state.expenses) {
+    if (!e.date || e.date.length < 7) continue;
+    const key = e.date.slice(0, 7);
+    byMonth.set(key, (byMonth.get(key) || 0) + (Number(e.amount) || 0));
+  }
+  const series = [];
+  for (let i = count - 1; i >= 0; i--) {
+    const dt = new Date(state.year, state.month - i, 1);
+    const key = getMonthKey(dt.getFullYear(), dt.getMonth());
+    const shortMon = dt.toLocaleDateString('en-IN', { month: 'short' });
+    const fullLabel = dt.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+    series.push({
+      label: shortMon,
+      fullLabel,
+      monthKey: key,
+      date: `${key}-01`,
+      total: byMonth.get(key) || 0,
+      highlight: key === liveKey || (dt.getFullYear() === state.year && dt.getMonth() === state.month),
     });
   }
   return series;
@@ -423,21 +467,28 @@ function updateSidebarAccount() {
   const box = $('#sidebarAccount');
   if (!box) return;
   const user = state.cloud.user;
-  if (!user) {
+  const prof = state.profile;
+  const displayName = prof.name || user?.displayName || '';
+  const displayEmail = prof.email || user?.email || '';
+  const displayPhoto = prof.photo || user?.photoURL || '';
+  if (!user && !displayName && !displayEmail && !displayPhoto) {
     box.classList.add('hidden');
     return;
   }
   box.classList.remove('hidden');
-  $('#sidebarAccountName').textContent = user.displayName || 'Account';
-  $('#sidebarAccountEmail').textContent = user.email || '';
+  $('#sidebarAccountName').textContent = displayName || 'My Profile';
+  $('#sidebarAccountEmail').textContent = displayEmail || (prof.phone || '');
   const av = $('#sidebarAccountAvatar');
   if (av) {
-    if (user.photoURL) {
-      av.innerHTML = `<img src="${escapeHtml(user.photoURL)}" alt="" referrerpolicy="no-referrer" />`;
+    if (displayPhoto) {
+      av.innerHTML = `<img src="${escapeHtml(displayPhoto)}" alt="" referrerpolicy="no-referrer" />`;
     } else {
-      av.textContent = (user.displayName || user.email || 'U').charAt(0).toUpperCase();
+      av.textContent = (displayName || displayEmail || 'U').charAt(0).toUpperCase();
     }
   }
+  // Hide sign-out button in sidebar chip when showing local-only profile (no cloud session)
+  const signOutBtn = box.querySelector('[data-action="cloud-sign-out"]');
+  if (signOutBtn) signOutBtn.classList.toggle('hidden', !user);
 }
 
 function showAuthAlert(msg, type = 'error') {
@@ -494,6 +545,7 @@ function resetInMemoryData() {
     installDismissed: state.settings.installDismissed || false,
     hideAmounts: false,
   };
+  state.profile = { name: '', email: '', phone: '', age: '', photo: '' };
   state.filters = { query: '', category: 'all', payment: 'all', sort: 'newest', dayDate: '' };
 }
 
@@ -692,7 +744,7 @@ function getGreetingBase() {
 
 function getGreeting() {
   const base = getGreetingBase();
-  const name = state.cloud.user?.displayName;
+  const name = state.profile.name || state.cloud.user?.displayName;
   if (name) {
     const first = sanitizeString(name.split(' ')[0], 20);
     return first ? `${base}, ${first}` : base;
@@ -826,12 +878,16 @@ function renderHome() {
   const breakdown = buildCategoryBreakdown(list);
   const recentGroups = groupByDate(list).slice(0, 4);
 
+  const greetPhoto = state.profile.photo || state.cloud.user?.photoURL || '';
   container.innerHTML = `
     <div class="stack">
       <div class="greeting-row">
-        <div>
-          <h2 class="greeting-title">${escapeHtml(getGreeting())}</h2>
-          <p class="greeting-sub">${escapeHtml(moodLine)}</p>
+        <div class="greeting-inner">
+          ${greetPhoto ? `<img src="${escapeHtml(greetPhoto)}" alt="" class="greeting-avatar" width="42" height="42" referrerpolicy="no-referrer" />` : ''}
+          <div>
+            <h2 class="greeting-title">${escapeHtml(getGreeting())}</h2>
+            <p class="greeting-sub">${escapeHtml(moodLine)}</p>
+          </div>
         </div>
       </div>
 
@@ -1046,17 +1102,20 @@ function renderInsights() {
   const prevTotal = sumAmounts(prevList);
   const monthLabel = formatMonthLabel(state.year, state.month);
 
-  if (list.length === 0) {
+  const hasAnyExpenses = state.expenses.length > 0;
+  if (!hasAnyExpenses) {
     container.innerHTML = renderEmptyMonth();
     return;
   }
 
   const breakdown = buildCategoryBreakdown(list);
   const dailySeries = buildDailySeries(list);
+  const monthlySeries = buildMonthlySeries(12);
+  const barSeries = state.charts.barMode === 'monthly' ? monthlySeries : dailySeries;
+  const lineSeries = state.charts.lineMode === 'monthly' ? monthlySeries : dailySeries;
   const topPlaces = buildTopPlaces(list);
   const diff = total - prevTotal;
 
-  // Payment breakdown
   const payMap = new Map();
   for (const e of list) {
     const mode = e.payment || 'UPI';
@@ -1066,12 +1125,13 @@ function renderInsights() {
 
   container.innerHTML = `
     <div class="stack">
+      <!-- 1. Category Pie Chart + Month-over-Month -->
       <div class="grid-2">
         <div class="card">
           <div class="card-header">
-            <h3 class="card-title">Where Your Money Went (${escapeHtml(monthLabel)})</h3>
+            <h3 class="card-title">Category Pie Chart (${escapeHtml(monthLabel)})</h3>
           </div>
-          ${renderDonutChart(breakdown, total, cur, state.settings.hideAmounts)}
+          ${renderPieChart(breakdown, total, cur, state.settings.hideAmounts)}
         </div>
 
         <div class="card">
@@ -1080,7 +1140,7 @@ function renderInsights() {
           </div>
           <div class="stack" style="gap:10px">
             <div class="stat-card" style="background:var(--bg)">
-              <div class="stat-label">This Month</div>
+              <div class="stat-label">This Month (${escapeHtml(monthLabel)})</div>
               <div class="stat-value">${escapeHtml(fmtMoney(total))}</div>
               <div class="stat-sub">${list.length} entries logged</div>
             </div>
@@ -1099,20 +1159,47 @@ function renderInsights() {
         </div>
       </div>
 
+      <!-- 2. Independent Bar Chart (Daily / Monthly) -->
       <div class="card">
-        <div class="card-header">
-          <h3 class="card-title">Daily Trend</h3>
-          <span class="bar-chart-tooltip" id="insightsBarReadout">Click any day bar</span>
+        <div class="card-header" style="flex-wrap:wrap">
+          <div>
+            <h3 class="card-title">Bar Chart — ${state.charts.barMode === 'monthly' ? 'Last 12 Months' : escapeHtml(monthLabel)}</h3>
+          </div>
+          <div class="chart-controls">
+            <span class="bar-chart-tooltip" id="barChartReadout">Tap any bar</span>
+            <div class="seg-toggle" role="group" aria-label="Bar chart range">
+              <button type="button" class="seg-btn ${state.charts.barMode === 'daily' ? 'active' : ''}" data-chart-bar="daily">Daily</button>
+              <button type="button" class="seg-btn ${state.charts.barMode === 'monthly' ? 'active' : ''}" data-chart-bar="monthly">Monthly</button>
+            </div>
+          </div>
         </div>
-        ${renderDailyBarChart(dailySeries, cur, state.settings.hideAmounts)}
+        ${renderDailyBarChart(barSeries, cur, state.settings.hideAmounts, state.charts.barMode)}
       </div>
 
+      <!-- 3. Independent Line Chart (Daily / Monthly) -->
+      <div class="card">
+        <div class="card-header" style="flex-wrap:wrap">
+          <div>
+            <h3 class="card-title">Line Chart — ${state.charts.lineMode === 'monthly' ? 'Last 12 Months' : escapeHtml(monthLabel)}</h3>
+          </div>
+          <div class="chart-controls">
+            <span class="bar-chart-tooltip" id="lineChartReadout">Tap any point</span>
+            <div class="seg-toggle" role="group" aria-label="Line chart range">
+              <button type="button" class="seg-btn ${state.charts.lineMode === 'daily' ? 'active' : ''}" data-chart-line="daily">Daily</button>
+              <button type="button" class="seg-btn ${state.charts.lineMode === 'monthly' ? 'active' : ''}" data-chart-line="monthly">Monthly</button>
+            </div>
+          </div>
+        </div>
+        ${renderLineChart(lineSeries, cur, state.settings.hideAmounts, state.charts.lineMode)}
+      </div>
+
+      <!-- Category Bars, Top Places & Payment Modes -->
       <div class="grid-2">
         <div class="card">
           <div class="card-header">
             <h3 class="card-title">Category Breakdown</h3>
           </div>
-          ${renderCategoryBars(breakdown, total)}
+          ${breakdown.length ? renderCategoryBars(breakdown, total) : '<p class="muted" style="margin:0;font-size:0.86rem">No expenses in this month yet.</p>'}
         </div>
 
         <div class="stack">
@@ -1120,43 +1207,131 @@ function renderInsights() {
             <div class="card-header">
               <h3 class="card-title">Top Places (Where you spent most)</h3>
             </div>
-            ${topPlaces
-              .map(
-                (p, i) => `
-                <div class="place-row">
-                  <div class="place-rank">${i + 1}</div>
-                  <div class="place-info">
-                    <div class="place-name">${escapeHtml(p.name)}</div>
-                    <div class="place-count">${p.count} visit${p.count === 1 ? '' : 's'}</div>
-                  </div>
-                  <div class="place-total">${escapeHtml(fmtMoney(p.total))}</div>
-                </div>`,
-              )
-              .join('')}
+            ${topPlaces.length
+              ? topPlaces
+                  .map(
+                    (p, i) => `
+                  <div class="place-row">
+                    <div class="place-rank">${i + 1}</div>
+                    <div class="place-info">
+                      <div class="place-name">${escapeHtml(p.name)}</div>
+                      <div class="place-count">${p.count} visit${p.count === 1 ? '' : 's'}</div>
+                    </div>
+                    <div class="place-total">${escapeHtml(fmtMoney(p.total))}</div>
+                  </div>`,
+                  )
+                  .join('')
+              : '<p class="muted" style="margin:0;font-size:0.86rem">No expenses in this month yet.</p>'}
           </div>
 
           <div class="card">
             <div class="card-header">
               <h3 class="card-title">Payment Modes</h3>
             </div>
-            ${payList
-              .map(([mode, amt]) => {
-                const pct = total > 0 ? Math.round((amt / total) * 100) : 0;
-                return `
-                  <div class="cat-row">
-                    <div class="cat-row-top">
-                      <span class="cat-row-name">${escapeHtml(mode)}</span>
-                      <span class="cat-row-right">${escapeHtml(fmtMoney(amt))}<span>${pct}%</span></span>
-                    </div>
-                    <div class="bar-track"><div class="bar-fill" style="width:${Math.max(pct, 2)}%;background:var(--primary)"></div></div>
-                  </div>`;
-              })
-              .join('')}
+            ${payList.length
+              ? payList
+                  .map(([mode, amt]) => {
+                    const pct = total > 0 ? Math.round((amt / total) * 100) : 0;
+                    return `
+                      <div class="cat-row">
+                        <div class="cat-row-top">
+                          <span class="cat-row-name">${escapeHtml(mode)}</span>
+                          <span class="cat-row-right">${escapeHtml(fmtMoney(amt))}<span>${pct}%</span></span>
+                        </div>
+                        <div class="bar-track"><div class="bar-fill" style="width:${Math.max(pct, 2)}%;background:var(--primary)"></div></div>
+                      </div>`;
+                  })
+                  .join('')
+              : '<p class="muted" style="margin:0;font-size:0.86rem">No expenses in this month yet.</p>'}
           </div>
         </div>
       </div>
     </div>
   `;
+}
+
+function renderPersonalDetailsCard() {
+  const p = state.profile;
+  const fallbackInitial = (p.name || state.cloud.user?.displayName || p.email || 'U').charAt(0).toUpperCase();
+  return `
+    <div class="card">
+      <div class="card-header">
+        <h3 class="card-title">Personal Details <span class="muted" style="font-size:0.8rem">(optional)</span></h3>
+      </div>
+      <form id="profileForm" autocomplete="off">
+        <input type="file" id="profilePhotoInput" accept="image/png,image/jpeg,image/webp,image/*" class="hidden" />
+        <div class="profile-photo-row">
+          <div class="profile-avatar-lg">
+            ${p.photo ? `<img src="${escapeHtml(p.photo)}" alt="Profile photo" />` : escapeHtml(fallbackInitial)}
+          </div>
+          <div class="profile-photo-actions">
+            <div class="profile-photo-btns">
+              <button type="button" class="btn btn-secondary btn-sm" data-action="pick-profile-photo">${p.photo ? 'Change Photo' : 'Upload Photo'}</button>
+              ${p.photo ? `<button type="button" class="btn btn-danger-ghost btn-sm" data-action="remove-profile-photo">Remove</button>` : ''}
+            </div>
+            <span class="muted" style="font-size:0.76rem">Optional · Saved privately on this device.</span>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="profName">Full Name</label>
+            <input type="text" id="profName" maxlength="40" placeholder="Optional" value="${escapeHtml(p.name)}" />
+          </div>
+          <div class="form-group">
+            <label for="profAge">Age</label>
+            <input type="number" id="profAge" min="1" max="120" placeholder="Optional" value="${escapeHtml(p.age)}" />
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="profEmail">Email</label>
+            <input type="email" id="profEmail" maxlength="120" placeholder="Optional" value="${escapeHtml(p.email)}" />
+          </div>
+          <div class="form-group">
+            <label for="profPhone">Phone</label>
+            <input type="tel" id="profPhone" maxlength="20" placeholder="Optional" value="${escapeHtml(p.phone)}" />
+          </div>
+        </div>
+
+        <div style="display:flex;justify-content:flex-end">
+          <button type="submit" class="btn btn-primary btn-sm">Save Details</button>
+        </div>
+      </form>
+    </div>
+  `;
+}
+
+async function compressProfilePhoto(file) {
+  const allowed = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp']);
+  if (!allowed.has((file.type || '').toLowerCase()) && !/\.(png|jpe?g|webp)$/i.test(file.name || '')) {
+    throw new Error('Please choose a PNG, JPG, or WEBP image.');
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    throw new Error('Image is too large (max 10 MB).');
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = () => reject(new Error('Could not read image.'));
+      i.src = url;
+    });
+    const size = 160;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    const side = Math.min(img.width, img.height);
+    const sx = (img.width - side) / 2;
+    const sy = (img.height - side) / 2;
+    ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+    return canvas.toDataURL('image/jpeg', 0.82);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 function renderSettings() {
@@ -1185,6 +1360,8 @@ function renderSettings() {
   container.innerHTML = `
     <div class="stack">
       ${renderCloudCard()}
+
+      ${renderPersonalDetailsCard()}
 
       <div class="card">
         <div class="card-header">
@@ -1289,6 +1466,44 @@ function renderSettings() {
     pushSettings(state.settings).catch(() => {});
     render();
     showToast(`Currency set to ${e.target.value}`);
+  });
+
+  $('#profileForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const ageRaw = String($('#profAge')?.value ?? '').trim();
+    let age = '';
+    if (ageRaw) {
+      const ageNum = Number(ageRaw);
+      if (!Number.isFinite(ageNum) || ageNum < 1 || ageNum > 120) {
+        showToast('Please enter a valid age (1–120) or leave it blank.');
+        return;
+      }
+      age = String(Math.round(ageNum));
+    }
+    state.profile = await saveProfile({
+      ...state.profile,
+      name: sanitizeString($('#profName')?.value, 40),
+      email: sanitizeString($('#profEmail')?.value, 120),
+      phone: sanitizeString($('#profPhone')?.value, 20),
+      age,
+    });
+    updateSidebarAccount();
+    showToast('Personal details saved');
+  });
+
+  $('#profilePhotoInput')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const dataUrl = await compressProfilePhoto(file);
+      state.profile = await saveProfile({ ...state.profile, photo: dataUrl });
+      updateSidebarAccount();
+      renderSettings();
+      showToast('Profile photo updated');
+    } catch (err) {
+      showToast(sanitizeString(err?.message || 'Could not update photo.', 80));
+    }
   });
 }
 
@@ -2062,16 +2277,43 @@ async function refreshStorageEstimate() {
 // ---------- Global Event Delegation ----------
 function bindEvents() {
   document.addEventListener('click', async (e) => {
-    // Daily bar chart click -> show day readout and jump to day filter
+    // Independent Bar Chart toggle (Daily / Monthly)
+    const barToggle = e.target.closest('[data-chart-bar]');
+    if (barToggle) {
+      state.charts.barMode = barToggle.dataset.chartBar === 'monthly' ? 'monthly' : 'daily';
+      renderInsights();
+      return;
+    }
+
+    // Independent Line Chart toggle (Daily / Monthly)
+    const lineToggle = e.target.closest('[data-chart-line]');
+    if (lineToggle) {
+      state.charts.lineMode = lineToggle.dataset.chartLine === 'monthly' ? 'monthly' : 'daily';
+      renderInsights();
+      return;
+    }
+
+    // Line chart point click -> show readout
+    const pt = e.target.closest('.line-point');
+    if (pt) {
+      const readout = $('#lineChartReadout');
+      if (readout) {
+        readout.textContent = `${pt.dataset.chartLabel}: ${fmtMoney(Number(pt.dataset.dayTotal) || 0)}`;
+      }
+      return;
+    }
+
+    // Daily/Monthly bar chart click -> show day/month readout (and jump to day filter on Home)
     const bar = e.target.closest('.daily-bar');
     if (bar) {
+      const dLabel = bar.dataset.chartLabel || bar.dataset.dayDate;
       const dDate = bar.dataset.dayDate;
       const dTotal = Number(bar.dataset.dayTotal) || 0;
-      const readout = $('#homeBarReadout') || $('#insightsBarReadout');
+      const readout = state.view === 'home' ? $('#homeBarReadout') : $('#barChartReadout');
       if (readout) {
-        readout.textContent = `${dDate}: ${fmtMoney(dTotal)}`;
+        readout.textContent = `${dLabel}: ${fmtMoney(dTotal)}`;
       }
-      if (dTotal > 0 && state.view === 'home') {
+      if (dTotal > 0 && state.view === 'home' && dDate) {
         state.filters.dayDate = dDate;
         state.filters.sort = 'newest';
         switchView('history');
@@ -2217,6 +2459,15 @@ function bindEvents() {
         break;
       case 'clear-scan':
         clearScanPreview();
+        break;
+      case 'pick-profile-photo':
+        $('#profilePhotoInput')?.click();
+        break;
+      case 'remove-profile-photo':
+        state.profile = await saveProfile({ ...state.profile, photo: '' });
+        updateSidebarAccount();
+        renderSettings();
+        showToast('Profile photo removed');
         break;
       case 'close-ocr-review':
         closeOcrReviewModal();
@@ -2755,6 +3006,7 @@ async function init() {
   state.categories = data.categories;
   state.settings = data.settings;
   state.storage.usingFallback = data.usingFallback;
+  state.profile = await loadProfile();
 
   applyTheme(state.settings.theme);
   applyPrivacy();
@@ -2785,6 +3037,7 @@ async function init() {
       state.categories = userLocal.categories;
       state.settings = userLocal.settings;
       state.storage.usingFallback = userLocal.usingFallback;
+      state.profile = await loadProfile();
       state.cloud.guestMode = false;
       state.cloud.guestPendingCount = await peekGuestExpenseCount();
 
