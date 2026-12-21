@@ -1395,6 +1395,126 @@ function renderCategoryPicker(selectedId) {
 }
 
 let activePreviewUrl = '';
+let activeCameraStream = null;
+let cameraFacingMode = 'environment';
+
+function stopCameraStream() {
+  if (activeCameraStream) {
+    activeCameraStream.getTracks().forEach((t) => {
+      try {
+        t.stop();
+      } catch {
+        // Ignore
+      }
+    });
+    activeCameraStream = null;
+  }
+  const video = $('#cameraVideo');
+  if (video) video.srcObject = null;
+}
+
+function closeCameraModal() {
+  stopCameraStream();
+  $('#cameraModal')?.classList.add('hidden');
+}
+
+async function startCameraStream(facing = 'environment') {
+  if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+    throw new Error('Live camera is not supported in this browser or requires HTTPS / localhost.');
+  }
+  stopCameraStream();
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: facing } },
+      audio: false,
+    });
+  } catch (err) {
+    // Retry with any available camera if specific facingMode is unavailable on laptop
+    if (err?.name === 'OverconstrainedError' || err?.name === 'NotFoundError') {
+      stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+    } else {
+      throw err;
+    }
+  }
+  activeCameraStream = stream;
+  const video = $('#cameraVideo');
+  if (video) {
+    video.srcObject = stream;
+    await video.play().catch(() => {});
+  }
+}
+
+async function openCameraWithPermission() {
+  // 1. Explicit in-app permission prompt BEFORE touching the camera
+  const allowed = await openConfirmDialog({
+    title: 'Allow Camera Access?',
+    message:
+      'Pocketry wants to use your camera only to snap a photo of a payment receipt. The camera turns off immediately after capture and photos never leave your device.',
+    confirmLabel: 'Allow Camera',
+    cancelLabel: 'Not Now',
+  });
+  if (!allowed) {
+    showToast('Camera permission denied — camera was not opened.');
+    return;
+  }
+
+  // 2. Request native browser camera permission via getUserMedia
+  try {
+    cameraFacingMode = 'environment';
+    await startCameraStream(cameraFacingMode);
+    $('#cameraModal')?.classList.remove('hidden');
+  } catch (err) {
+    stopCameraStream();
+    const name = err?.name || '';
+    if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+      showToast('Camera blocked by browser. Allow Camera in site settings to take photos.');
+    } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+      showToast('No camera detected on this device.');
+    } else {
+      showToast(sanitizeString(err?.message || 'Could not open camera.', 80));
+    }
+  }
+}
+
+async function captureCameraPhoto() {
+  const video = $('#cameraVideo');
+  if (!video || !activeCameraStream || !video.videoWidth) {
+    showToast('Camera is still loading — please try again.');
+    return;
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = video.videoWidth;
+  canvas.height = video.videoHeight;
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+  // Stop camera immediately after snap so LED turns off right away
+  closeCameraModal();
+
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+  if (!blob) {
+    showToast('Could not capture photo — please try again.');
+    return;
+  }
+  const file = new File([blob], `receipt-${Date.now()}.jpg`, { type: 'image/jpeg' });
+  await handleReceiptScan(file);
+}
+
+async function openGalleryWithPermission() {
+  const allowed = await openConfirmDialog({
+    title: 'Allow Gallery / Files Access?',
+    message:
+      'Pocketry wants to open your gallery or files so you can pick a payment screenshot or receipt. The image is scanned privately on this device and never uploaded.',
+    confirmLabel: 'Allow & Open',
+    cancelLabel: 'Not Now',
+  });
+  if (!allowed) {
+    showToast('Gallery access denied — no files were opened.');
+    return;
+  }
+  $('#receiptFileInput')?.click();
+}
 
 function clearScanPreview() {
   if (activePreviewUrl) {
@@ -1871,10 +1991,24 @@ function bindEvents() {
         closeExpenseModal();
         break;
       case 'trigger-scan':
-        $('#receiptFileInput')?.click();
+        await openGalleryWithPermission();
         break;
       case 'trigger-camera':
-        $('#cameraFileInput')?.click();
+        await openCameraWithPermission();
+        break;
+      case 'close-camera':
+        closeCameraModal();
+        break;
+      case 'flip-camera':
+        cameraFacingMode = cameraFacingMode === 'environment' ? 'user' : 'environment';
+        try {
+          await startCameraStream(cameraFacingMode);
+        } catch {
+          showToast('Could not switch camera on this device.');
+        }
+        break;
+      case 'capture-photo':
+        await captureCameraPhoto();
         break;
       case 'clear-scan':
         clearScanPreview();
@@ -2147,6 +2281,10 @@ function bindEvents() {
   $('#confirmModal')?.addEventListener('click', (e) => {
     if (e.target.id === 'confirmModal') closeConfirmModal(false);
   });
+  $('#cameraModal')?.addEventListener('click', (e) => {
+    if (e.target.id === 'cameraModal') closeCameraModal();
+  });
+  window.addEventListener('beforeunload', stopCameraStream);
 
   // Safe image fallback listeners (no inline onerror handlers, CSP compliant)
   document.querySelectorAll('img[data-fallback-src]').forEach((img) => {
@@ -2325,6 +2463,10 @@ function bindEvents() {
   document.addEventListener('keydown', (e) => {
     const authOpen = !$('#authOverlay')?.classList.contains('hidden');
     if (e.key === 'Escape') {
+      if (!$('#cameraModal')?.classList.contains('hidden')) {
+        closeCameraModal();
+        return;
+      }
       closeExpenseModal();
       closeCategoryModal();
       closeBudgetModal();
