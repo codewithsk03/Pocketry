@@ -1228,7 +1228,7 @@ function renderPersonalDetailsCard() {
   const p = state.profile;
   const fallbackInitial = (p.name || state.cloud.user?.displayName || p.email || 'U').charAt(0).toUpperCase();
   return `
-    <div class="card">
+    <div class="card" id="personalDetailsCard">
       <div class="card-header">
         <h3 class="card-title">Personal Details <span class="muted" style="font-size:0.8rem">(optional)</span></h3>
       </div>
@@ -2493,20 +2493,30 @@ function bindEvents() {
           showToast(msg);
         }
         break;
+      case 'open-profile':
+        switchView('settings');
+        setTimeout(() => {
+          const card = $('#personalDetailsCard');
+          if (card) {
+            card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            card.classList.add('card-focus');
+            setTimeout(() => card.classList.remove('card-focus'), 1600);
+          }
+          $('#profName')?.focus({ preventScroll: true });
+        }, 80);
+        break;
       case 'cloud-sign-out': {
-        const choice = await openConfirmDialog({
-          title: 'Sign Out?',
-          message:
-            'Your data is safely stored in your private cloud account. On a shared phone or laptop, choose "Sign Out & Clear Cache" to remove your offline copy from this browser.',
-          confirmLabel: 'Sign Out & Clear Cache',
-          altLabel: 'Sign Out Only',
+        const confirmed = await openConfirmDialog({
+          title: 'Log Out?',
+          message: 'Are you sure you want to log out? Your data stays safely saved in your account.',
+          confirmLabel: 'Log Out',
           cancelLabel: 'Cancel',
           danger: true,
         });
-        if (!choice) break;
+        if (!confirmed) break;
         const oldUid = state.cloud.user?.uid;
         await signOutCloud();
-        if (choice === true && oldUid) {
+        if (oldUid) {
           await clearScopeData(oldUid);
         }
         state.cloud.user = null;
@@ -2517,7 +2527,7 @@ function bindEvents() {
         applyTheme(state.settings.theme);
         applyPrivacy();
         render();
-        openAuthOverlay({ allowClose: !isCloudConfigured(), mode: 'login', info: 'Signed out safely. Your data remains private.' });
+        openAuthOverlay({ allowClose: !isCloudConfigured(), mode: 'login', info: 'Logged out safely.' });
         break;
       }
       case 'cloud-sync-now':
