@@ -473,6 +473,21 @@
     </div>
   </div>
 
+  <!-- Android/iOS Style Permission Modal (Camera & Gallery) -->
+  <div class="modal-backdrop hidden" id="permissionModal" role="dialog" aria-modal="true" aria-labelledby="permModalTitle">
+    <div class="modal-sheet modal-sm perm-sheet">
+      <div class="perm-icon-wrap" id="permModalIcon" aria-hidden="true"></div>
+      <h2 id="permModalTitle" class="perm-title">Allow Camera Access?</h2>
+      <p id="permModalMessage" class="perm-msg"></p>
+      <div class="perm-options">
+        <button type="button" class="perm-btn perm-primary" data-perm-choice="always">Always Allow</button>
+        <button type="button" class="perm-btn" data-perm-choice="session">Allow While Using App</button>
+        <button type="button" class="perm-btn" data-perm-choice="once">Allow Once</button>
+        <button type="button" class="perm-btn perm-deny" data-perm-choice="deny">Deny</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Hidden file input for JSON restore -->
   <input type="file" id="importFileInput" accept="application/json,.json" class="hidden" />
 
