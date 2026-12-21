@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pocketry-v14';
+const CACHE_NAME = 'pocketry-v15';
 const ASSETS = [
   './',
   './index.html',
@@ -10,6 +10,7 @@ const ASSETS = [
   './js/charts.js',
   './js/cloud.js',
   './js/firebase-config.js',
+  './js/ocr.js',
   './icons/logo.svg',
   './icons/icon-192.png',
   './icons/icon-512.png',
