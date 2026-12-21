@@ -1835,6 +1835,114 @@ button, input, select {
   font-weight: 800;
 }
 
+/* Smart Payment Screenshot Scanner */
+.scan-box {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1.5px dashed color-mix(in srgb, var(--accent) 45%, var(--border));
+  border-radius: 14px;
+  background: var(--accent-soft);
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.scan-box.drag-over {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent-soft) 75%, var(--bg-elevated));
+}
+
+.scan-top-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.scan-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: var(--bg-elevated);
+  color: var(--text);
+  padding: 7px 12px;
+  border-radius: 10px;
+  font-size: 0.83rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.14s, transform 0.1s;
+}
+
+.scan-trigger:hover {
+  background: var(--bg-subtle);
+}
+
+.scan-trigger:active {
+  transform: scale(0.98);
+}
+
+.scan-hint {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.scan-status {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.scan-thumb {
+  width: 42px;
+  height: 42px;
+  border-radius: 9px;
+  object-fit: cover;
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+  background: var(--bg);
+}
+
+.scan-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.scan-label {
+  font-size: 0.79rem;
+  font-weight: 650;
+  color: var(--text-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.scan-label.ok { color: var(--success); }
+.scan-label.err { color: var(--danger); }
+
+.scan-bar {
+  height: 6px;
+  margin-top: 5px;
+  border-radius: 999px;
+  background: rgba(42, 31, 23, 0.12);
+  overflow: hidden;
+}
+
+[data-theme="dark"] .scan-bar {
+  background: rgba(255, 248, 232, 0.12);
+}
+
+.scan-bar-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.2s ease;
+}
+
 .amount-input-wrap {
   display: flex;
   align-items: center;
