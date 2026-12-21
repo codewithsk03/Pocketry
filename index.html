@@ -196,14 +196,23 @@
 
         <!-- Smart Payment Screenshot Scanner (On-device OCR) -->
         <div class="scan-box" id="scanDropZone">
-          <input type="file" id="receiptFileInput" accept="image/png,image/jpeg,image/webp" class="hidden" />
-          <div class="scan-top-row">
-            <button type="button" class="scan-trigger" data-action="trigger-scan">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V5a2 2 0 0 1 2-2h2M16 3h2a2 2 0 0 1 2 2v2M20 17v2a2 2 0 0 1-2 2h-2M8 21H6a2 2 0 0 1-2-2v-2"/><rect x="8" y="8" width="8" height="8" rx="1"/></svg>
-              <span>Scan Payment Screenshot</span>
-            </button>
-            <span class="scan-hint">GPay · PhonePe · Paytm · Private on-device</span>
+          <input type="file" id="receiptFileInput" accept="image/png,image/jpeg,image/webp,image/*" class="hidden" />
+          <input type="file" id="cameraFileInput" accept="image/*" capture="environment" class="hidden" />
+          <div class="scan-header-row">
+            <span class="scan-title">Auto-fill from Screenshot or Receipt</span>
+            <span class="scan-hint">Private · On-device</span>
           </div>
+          <div class="scan-actions-row">
+            <button type="button" class="scan-trigger" data-action="trigger-scan">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              <span>Upload / Gallery</span>
+            </button>
+            <button type="button" class="scan-trigger camera" data-action="trigger-camera">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+              <span>Take Photo</span>
+            </button>
+          </div>
+          <div class="scan-drop-hint">Drag &amp; drop an image here, paste (Ctrl+V), or snap a live photo.</div>
           <div class="scan-status hidden" id="scanStatusWrap">
             <img id="scanPreviewImg" class="scan-thumb" alt="Screenshot preview" />
             <div class="scan-meta">
