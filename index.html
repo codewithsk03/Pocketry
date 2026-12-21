@@ -488,6 +488,71 @@
     </div>
   </div>
 
+  <!-- OCR Scan Review & Confirm Modal -->
+  <div class="modal-backdrop hidden" id="ocrReviewModal" role="dialog" aria-modal="true" aria-labelledby="ocrReviewTitle">
+    <div class="modal-sheet ocr-review-sheet">
+      <div class="modal-head">
+        <h2 id="ocrReviewTitle">Confirm Scanned Details</h2>
+        <button type="button" class="icon-btn" data-action="close-ocr-review" aria-label="Discard">&times;</button>
+      </div>
+      <form id="ocrReviewForm" autocomplete="off">
+        <div class="ocr-review-banner">
+          <img id="ocrReviewThumb" class="ocr-review-thumb" alt="Scanned receipt preview" />
+          <div class="ocr-review-info">
+            <strong id="ocrReviewHeadline">Details fetched from screenshot</strong>
+            <span id="ocrReviewSummary">Review each field below and edit anything before saving.</span>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="revAmount">Amount <span class="req">*</span></label>
+            <input type="number" id="revAmount" inputmode="decimal" step="0.01" min="0.01" placeholder="Enter amount" required />
+          </div>
+          <div class="form-group">
+            <label for="revDate">Date <span class="req">*</span></label>
+            <input type="date" id="revDate" required />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="revPlace">Where / Merchant <span class="req">*</span></label>
+          <input type="text" id="revPlace" maxlength="80" placeholder="e.g. Zomato, D-Mart" required />
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="revCategory">Category <span class="req">*</span></label>
+            <select id="revCategory" required></select>
+          </div>
+          <div class="form-group">
+            <label for="revPayment">Paid via</label>
+            <select id="revPayment">
+              <option value="UPI">UPI</option>
+              <option value="Cash">Cash</option>
+              <option value="Card">Card</option>
+              <option value="Bank">Bank Transfer</option>
+              <option value="Wallet">Wallet</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="revNote">Note / Ref ID <span class="muted">(optional)</span></label>
+          <input type="text" id="revNote" maxlength="160" placeholder="e.g. UTR / order note" />
+        </div>
+
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" data-action="close-ocr-review">Discard</button>
+          <div class="modal-actions-right">
+            <button type="button" class="btn btn-secondary btn-sm" data-action="ocr-edit-in-form">Edit in Form</button>
+            <button type="submit" class="btn btn-primary">Confirm &amp; Save</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Hidden file input for JSON restore -->
   <input type="file" id="importFileInput" accept="application/json,.json" class="hidden" />
 
