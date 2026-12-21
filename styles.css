@@ -1937,6 +1937,51 @@ button, input, select {
   color: var(--danger);
 }
 
+/* OCR Review & Confirm Modal */
+.ocr-review-sheet {
+  max-width: 490px;
+}
+
+.ocr-review-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border));
+}
+
+.ocr-review-thumb {
+  width: 50px;
+  height: 50px;
+  border-radius: 10px;
+  object-fit: cover;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  flex-shrink: 0;
+}
+
+.ocr-review-info strong {
+  display: block;
+  font-size: 0.88rem;
+  color: var(--text);
+}
+
+.ocr-review-info span {
+  display: block;
+  font-size: 0.77rem;
+  color: var(--text-soft);
+  margin-top: 2px;
+  line-height: 1.35;
+}
+
+.field-missing {
+  border-color: var(--honey) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--honey) 22%, transparent) !important;
+}
+
 @keyframes slideUp {
   from { transform: translateY(28px); opacity: 0.7; }
   to { transform: translateY(0); opacity: 1; }
