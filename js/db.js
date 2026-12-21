@@ -208,6 +208,7 @@ export async function clearScopeData(uid) {
   if (scope === activeScope) closeCurrentDB();
   try {
     localStorage.removeItem(getFallbackKey(scope));
+    localStorage.removeItem(getProfileFallbackKey(scope));
   } catch {
     // Ignore
   }
@@ -454,6 +455,55 @@ export async function saveSettings(settings) {
   } catch {
     // Ignore
   }
+}
+
+function getProfileFallbackKey(scope = activeScope) {
+  return `pocketry_profile_${scope}`;
+}
+
+export async function loadProfile() {
+  const empty = { name: '', email: '', phone: '', age: '', photo: '' };
+  try {
+    const row = await txPromise('meta', 'readonly', (s) => s.get('profile'));
+    if (row?.value && typeof row.value === 'object') {
+      return { ...empty, ...row.value };
+    }
+  } catch {
+    // Fall back to localStorage below
+  }
+  try {
+    const raw = localStorage.getItem(getProfileFallbackKey(activeScope));
+    if (raw) {
+      const parsed = safeJsonParse(raw);
+      if (parsed && typeof parsed === 'object') return { ...empty, ...parsed };
+    }
+  } catch {
+    // Ignore
+  }
+  return empty;
+}
+
+export async function saveProfile(profile) {
+  const clean = {
+    name: String(profile?.name ?? '').slice(0, 40),
+    email: String(profile?.email ?? '').slice(0, 120),
+    phone: String(profile?.phone ?? '').slice(0, 20),
+    age: String(profile?.age ?? '').slice(0, 3),
+    photo: typeof profile?.photo === 'string' && profile.photo.startsWith('data:image/') && profile.photo.length < 180000
+      ? profile.photo
+      : '',
+  };
+  try {
+    localStorage.setItem(getProfileFallbackKey(activeScope), JSON.stringify(clean));
+  } catch {
+    // Ignore quota errors
+  }
+  try {
+    await txPromise('meta', 'readwrite', (s) => s.put({ key: 'profile', value: clean }));
+  } catch {
+    // Ignore
+  }
+  return clean;
 }
 
 export async function replaceAllData({ expenses, categories, settings }) {
