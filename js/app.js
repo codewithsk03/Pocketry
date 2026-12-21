@@ -1638,6 +1638,122 @@ function clearScanPreview() {
   if (camInput) camInput.value = '';
 }
 
+function openOcrReviewModal(parsed, previewUrl, detectedFields) {
+  const modal = $('#ocrReviewModal');
+  if (!modal) return;
+
+  const thumb = $('#ocrReviewThumb');
+  if (thumb) {
+    if (previewUrl) {
+      thumb.src = previewUrl;
+      thumb.classList.remove('hidden');
+    } else {
+      thumb.removeAttribute('src');
+      thumb.classList.add('hidden');
+    }
+  }
+
+  const catSel = $('#revCategory');
+  if (catSel) {
+    catSel.innerHTML = state.categories
+      .map((c) => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.emoji)} ${escapeHtml(c.name)}</option>`)
+      .join('');
+    catSel.value = parsed.category && state.categories.some((c) => c.id === parsed.category)
+      ? parsed.category
+      : (state.categories[0]?.id || 'other');
+  }
+
+  const amtEl = $('#revAmount');
+  const placeEl = $('#revPlace');
+  const dateEl = $('#revDate');
+  const payEl = $('#revPayment');
+  const noteEl = $('#revNote');
+
+  amtEl.value = parsed.amount !== null ? parsed.amount : '';
+  placeEl.value = parsed.place || '';
+  dateEl.value = parsed.date || getTodayISO();
+  payEl.value = parsed.payment || 'UPI';
+  noteEl.value = parsed.note || '';
+
+  amtEl.classList.toggle('field-missing', parsed.amount === null);
+  placeEl.classList.toggle('field-missing', !parsed.place);
+
+  const missing = [];
+  if (parsed.amount === null) missing.push('Amount');
+  if (!parsed.place) missing.push('Place');
+
+  const headline = $('#ocrReviewHeadline');
+  const summary = $('#ocrReviewSummary');
+  if (missing.length > 0) {
+    if (headline) headline.textContent = `Please add missing: ${missing.join(' & ')}`;
+    if (summary) summary.textContent = detectedFields.length
+      ? `Fetched: ${detectedFields.join(', ')}. Edit anything below, then Confirm & Save.`
+      : 'Could not read all details clearly — fill them in below before saving.';
+  } else {
+    if (headline) headline.textContent = 'Review scanned details before saving';
+    if (summary) summary.textContent = `Fetched: ${detectedFields.join(', ')}. Edit anything if needed, then tap Confirm & Save.`;
+  }
+
+  modal.classList.remove('hidden');
+  setTimeout(() => {
+    if (parsed.amount === null) amtEl.focus();
+    else if (!parsed.place) placeEl.focus();
+  }, 50);
+}
+
+function closeOcrReviewModal() {
+  $('#ocrReviewModal')?.classList.add('hidden');
+  $('#revAmount')?.classList.remove('field-missing');
+  $('#revPlace')?.classList.remove('field-missing');
+}
+
+function applyOcrReviewToMainForm() {
+  if ($('#revAmount').value) $('#expAmount').value = $('#revAmount').value;
+  if ($('#revPlace').value.trim()) $('#expPlace').value = $('#revPlace').value.trim();
+  if ($('#revDate').value) $('#expDate').value = $('#revDate').value;
+  if ($('#revPayment').value) $('#expPayment').value = $('#revPayment').value;
+  if ($('#revCategory').value) renderCategoryPicker($('#revCategory').value);
+  $('#expNote').value = $('#revNote').value.trim();
+  closeOcrReviewModal();
+  showToast('Details copied — tap Save Expense when ready');
+}
+
+async function handleOcrReviewSubmit(e) {
+  e.preventDefault();
+  const amount = sanitizeAmount($('#revAmount').value);
+  const place = sanitizeString($('#revPlace').value, 80);
+  const category = sanitizeString($('#revCategory').value, 80) || 'other';
+  const date = sanitizeDate($('#revDate').value);
+  const payment = sanitizePayment($('#revPayment').value);
+  const note = sanitizeString($('#revNote').value, 160);
+
+  if (amount === null || !place || !date) {
+    showToast('Please enter a valid Amount, Place, and Date.');
+    if (amount === null) $('#revAmount').classList.add('field-missing');
+    if (!place) $('#revPlace').classList.add('field-missing');
+    return;
+  }
+
+  const ts = Date.now();
+  const exp = { id: uid(), amount, place, category, date, payment, note, createdAt: ts, updatedAt: ts };
+  state.expenses.push(exp);
+  await saveExpense(exp);
+  mirrorToFallback(state);
+  pushExpense(exp).catch(() => {});
+
+  const [y, m] = date.split('-').map(Number);
+  if (y && m) {
+    state.year = y;
+    state.month = m - 1;
+  }
+
+  closeOcrReviewModal();
+  closeExpenseModal();
+  await refreshStorageEstimate();
+  render();
+  showToast(`Saved ${formatMoney(amount, state.settings.currency)} at ${place}`);
+}
+
 async function handleReceiptScan(file) {
   if (!file) return;
   clearScanPreview();
@@ -1687,15 +1803,17 @@ async function handleReceiptScan(file) {
     bar.style.width = '100%';
     if (filled.length > 0 && parsed.amount !== null) {
       label.className = 'scan-label ok';
-      label.textContent = `Auto-filled: ${filled.join(', ')} — review & Save!`;
-      showToast('Payment details fetched from screenshot!');
+      label.textContent = `Auto-filled: ${filled.join(', ')} — please confirm!`;
     } else if (filled.length > 0) {
       label.className = 'scan-label';
-      label.textContent = `Found ${filled.join(', ')} — please enter Amount manually.`;
+      label.textContent = `Found ${filled.join(', ')} — review & add missing details.`;
     } else {
       label.className = 'scan-label err';
-      label.textContent = 'Could not read details — try a clearer screenshot.';
+      label.textContent = 'Could not read details — fill manually in confirmation box.';
     }
+
+    // Open dedicated editable Confirmation screen showing every fetched detail before saving
+    openOcrReviewModal(parsed, activePreviewUrl, filled);
   } catch (err) {
     bar.style.width = '0%';
     label.className = 'scan-label err';
@@ -2130,6 +2248,12 @@ function bindEvents() {
       case 'clear-scan':
         clearScanPreview();
         break;
+      case 'close-ocr-review':
+        closeOcrReviewModal();
+        break;
+      case 'ocr-edit-in-form':
+        applyOcrReviewToMainForm();
+        break;
       case 'delete-editing': {
         const id = $('#expId').value;
         if (id) deleteExpenseWithUndo(id);
@@ -2404,6 +2528,9 @@ function bindEvents() {
   $('#permissionModal')?.addEventListener('click', (e) => {
     if (e.target.id === 'permissionModal') closePermissionModal('deny');
   });
+  $('#ocrReviewModal')?.addEventListener('click', (e) => {
+    if (e.target.id === 'ocrReviewModal') closeOcrReviewModal();
+  });
   window.addEventListener('beforeunload', stopCameraStream);
 
   // Safe image fallback listeners (no inline onerror handlers, CSP compliant)
@@ -2422,6 +2549,7 @@ function bindEvents() {
   $('#expenseForm')?.addEventListener('submit', handleExpenseSubmit);
   $('#categoryForm')?.addEventListener('submit', handleCategorySubmit);
   $('#budgetForm')?.addEventListener('submit', handleBudgetSubmit);
+  $('#ocrReviewForm')?.addEventListener('submit', handleOcrReviewSubmit);
 
   $('#loginForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -2583,6 +2711,10 @@ function bindEvents() {
   document.addEventListener('keydown', (e) => {
     const authOpen = !$('#authOverlay')?.classList.contains('hidden');
     if (e.key === 'Escape') {
+      if (!$('#ocrReviewModal')?.classList.contains('hidden')) {
+        closeOcrReviewModal();
+        return;
+      }
       if (!$('#permissionModal')?.classList.contains('hidden')) {
         closePermissionModal('deny');
         return;
