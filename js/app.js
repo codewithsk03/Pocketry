@@ -1260,6 +1260,8 @@ function renderSettings() {
         <div class="cat-chips-manage">${catChips}</div>
       </div>
 
+      ${renderPermissionsCard()}
+
       <div class="card">
         <div class="card-header">
           <h3 class="card-title">Data Storage & Backup</h3>
@@ -1445,15 +1447,119 @@ async function startCameraStream(facing = 'environment') {
   }
 }
 
-async function openCameraWithPermission() {
-  // 1. Explicit in-app permission prompt BEFORE touching the camera
-  const allowed = await openConfirmDialog({
-    title: 'Allow Camera Access?',
-    message:
-      'Pocketry wants to use your camera only to snap a photo of a payment receipt. The camera turns off immediately after capture and photos never leave your device.',
-    confirmLabel: 'Allow Camera',
-    cancelLabel: 'Not Now',
+let permResolver = null;
+const PERM_ICON_SVG = {
+  camera:
+    '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>',
+  gallery:
+    '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>',
+};
+
+function getPermKey(kind) {
+  return `pocketry_perm_${kind}`;
+}
+
+function getPermissionState(kind) {
+  try {
+    if (localStorage.getItem(getPermKey(kind)) === 'always') return 'always';
+    if (sessionStorage.getItem(getPermKey(kind)) === 'session') return 'session';
+  } catch {
+    // Ignore storage errors
+  }
+  return 'ask';
+}
+
+function setPermissionState(kind, mode) {
+  try {
+    if (mode === 'always') {
+      localStorage.setItem(getPermKey(kind), 'always');
+      sessionStorage.removeItem(getPermKey(kind));
+    } else if (mode === 'session') {
+      localStorage.removeItem(getPermKey(kind));
+      sessionStorage.setItem(getPermKey(kind), 'session');
+    } else {
+      localStorage.removeItem(getPermKey(kind));
+      sessionStorage.removeItem(getPermKey(kind));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function formatPermLabel(mode) {
+  if (mode === 'always') return 'Always Allowed';
+  if (mode === 'session') return 'While Using App';
+  return 'Ask Every Time';
+}
+
+function closePermissionModal(choice = 'deny') {
+  $('#permissionModal')?.classList.add('hidden');
+  if (permResolver) {
+    const resolve = permResolver;
+    permResolver = null;
+    resolve(choice);
+  }
+}
+
+async function requestAppPermission(kind) {
+  const existing = getPermissionState(kind);
+  if (existing === 'always' || existing === 'session') return true;
+
+  const isCam = kind === 'camera';
+  const choice = await new Promise((resolve) => {
+    permResolver = resolve;
+    $('#permModalIcon').innerHTML = PERM_ICON_SVG[isCam ? 'camera' : 'gallery'];
+    $('#permModalTitle').textContent = isCam ? 'Allow Camera Access?' : 'Allow Gallery / Files Access?';
+    $('#permModalMessage').textContent = isCam
+      ? 'Pocketry wants to use your camera only to snap a payment receipt photo. Camera turns off right after capture and photos never leave this device.'
+      : 'Pocketry wants to open your gallery or files to select a payment screenshot or receipt. Images are read privately on this device and never uploaded.';
+    $('#permissionModal')?.classList.remove('hidden');
   });
+
+  if (choice === 'always' || choice === 'session') {
+    setPermissionState(kind, choice);
+    if (state.view === 'settings') renderSettings();
+    return true;
+  }
+  if (choice === 'once') {
+    return true;
+  }
+  return false;
+}
+
+function renderPermissionsCard() {
+  const camState = getPermissionState('camera');
+  const galState = getPermissionState('gallery');
+  return `
+    <div class="card">
+      <div class="card-header">
+        <h3 class="card-title">App Permissions</h3>
+      </div>
+      <div class="setting-row">
+        <div class="setting-info">
+          <strong>Camera (Live Photo Scan)</strong>
+          <span>Current: ${escapeHtml(formatPermLabel(camState))}</span>
+        </div>
+        <div class="setting-control">
+          <button type="button" class="btn btn-secondary btn-sm" data-reset-perm="camera" ${camState === 'ask' ? 'disabled' : ''}>Reset</button>
+        </div>
+      </div>
+      <div class="setting-row">
+        <div class="setting-info">
+          <strong>Gallery / Files (Screenshot Scan)</strong>
+          <span>Current: ${escapeHtml(formatPermLabel(galState))}</span>
+        </div>
+        <div class="setting-control">
+          <button type="button" class="btn btn-secondary btn-sm" data-reset-perm="gallery" ${galState === 'ask' ? 'disabled' : ''}>Reset</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+async function openCameraWithPermission() {
+  // 1. Explicit 4-option in-app permission gate (Always / While Using App / Once / Deny)
+  const allowed = await requestAppPermission('camera');
   if (!allowed) {
     showToast('Camera permission denied — camera was not opened.');
     return;
@@ -1502,13 +1608,7 @@ async function captureCameraPhoto() {
 }
 
 async function openGalleryWithPermission() {
-  const allowed = await openConfirmDialog({
-    title: 'Allow Gallery / Files Access?',
-    message:
-      'Pocketry wants to open your gallery or files so you can pick a payment screenshot or receipt. The image is scanned privately on this device and never uploaded.',
-    confirmLabel: 'Allow & Open',
-    cancelLabel: 'Not Now',
-  });
+  const allowed = await requestAppPermission('gallery');
   if (!allowed) {
     showToast('Gallery access denied — no files were opened.');
     return;
@@ -1950,6 +2050,23 @@ function bindEvents() {
       return;
     }
 
+    // 4-option permission choice buttons
+    const permBtn = e.target.closest('[data-perm-choice]');
+    if (permBtn) {
+      closePermissionModal(permBtn.dataset.permChoice);
+      return;
+    }
+
+    // Reset saved permission in Settings
+    const resetPerm = e.target.closest('[data-reset-perm]');
+    if (resetPerm) {
+      const kind = resetPerm.dataset.resetPerm;
+      setPermissionState(kind, 'ask');
+      renderSettings();
+      showToast(`${kind === 'camera' ? 'Camera' : 'Gallery'} permission reset to Ask Every Time`);
+      return;
+    }
+
     // Delete custom category
     const delCat = e.target.closest('[data-del-cat]');
     if (delCat) {
@@ -2284,6 +2401,9 @@ function bindEvents() {
   $('#cameraModal')?.addEventListener('click', (e) => {
     if (e.target.id === 'cameraModal') closeCameraModal();
   });
+  $('#permissionModal')?.addEventListener('click', (e) => {
+    if (e.target.id === 'permissionModal') closePermissionModal('deny');
+  });
   window.addEventListener('beforeunload', stopCameraStream);
 
   // Safe image fallback listeners (no inline onerror handlers, CSP compliant)
@@ -2463,6 +2583,10 @@ function bindEvents() {
   document.addEventListener('keydown', (e) => {
     const authOpen = !$('#authOverlay')?.classList.contains('hidden');
     if (e.key === 'Escape') {
+      if (!$('#permissionModal')?.classList.contains('hidden')) {
+        closePermissionModal('deny');
+        return;
+      }
       if (!$('#cameraModal')?.classList.contains('hidden')) {
         closeCameraModal();
         return;
