@@ -65,6 +65,7 @@ import {
   syncOwnScopeToCloud,
 } from './cloud.js';
 import { renderDailyBarChart, renderDonutChart } from './charts.js';
+import { scanPaymentScreenshot } from './ocr.js';
 
 function getNow() {
   return new Date();
@@ -1393,10 +1394,98 @@ function renderCategoryPicker(selectedId) {
     .join('');
 }
 
+let activePreviewUrl = '';
+
+function clearScanPreview() {
+  if (activePreviewUrl) {
+    URL.revokeObjectURL(activePreviewUrl);
+    activePreviewUrl = '';
+  }
+  const wrap = $('#scanStatusWrap');
+  const img = $('#scanPreviewImg');
+  const label = $('#scanStatusLabel');
+  const bar = $('#scanBarFill');
+  const input = $('#receiptFileInput');
+  if (wrap) wrap.classList.add('hidden');
+  if (img) img.removeAttribute('src');
+  if (label) {
+    label.textContent = '';
+    label.className = 'scan-label';
+  }
+  if (bar) bar.style.width = '0%';
+  if (input) input.value = '';
+}
+
+async function handleReceiptScan(file) {
+  if (!file) return;
+  clearScanPreview();
+  const wrap = $('#scanStatusWrap');
+  const img = $('#scanPreviewImg');
+  const label = $('#scanStatusLabel');
+  const bar = $('#scanBarFill');
+  if (!wrap || !label || !bar) return;
+
+  activePreviewUrl = URL.createObjectURL(file);
+  if (img) img.src = activePreviewUrl;
+  wrap.classList.remove('hidden');
+  label.className = 'scan-label';
+  label.textContent = 'Starting scanner…';
+  bar.style.width = '8%';
+
+  try {
+    const parsed = await scanPaymentScreenshot(file, state.categories, ({ label: msg, pct }) => {
+      label.textContent = msg;
+      bar.style.width = `${Math.min(100, Math.max(5, pct))}%`;
+    });
+
+    const filled = [];
+    if (parsed.amount !== null) {
+      $('#expAmount').value = parsed.amount;
+      filled.push('Amount');
+    }
+    if (parsed.place) {
+      $('#expPlace').value = parsed.place;
+      filled.push('Place');
+    }
+    if (parsed.date) {
+      $('#expDate').value = parsed.date;
+      filled.push('Date');
+    }
+    if (parsed.payment) {
+      $('#expPayment').value = parsed.payment;
+    }
+    if (parsed.category) {
+      renderCategoryPicker(parsed.category);
+      filled.push('Category');
+    }
+    if (parsed.note && !$('#expNote').value.trim()) {
+      $('#expNote').value = parsed.note;
+    }
+
+    bar.style.width = '100%';
+    if (filled.length > 0 && parsed.amount !== null) {
+      label.className = 'scan-label ok';
+      label.textContent = `Auto-filled: ${filled.join(', ')} — review & Save!`;
+      showToast('Payment details fetched from screenshot!');
+    } else if (filled.length > 0) {
+      label.className = 'scan-label';
+      label.textContent = `Found ${filled.join(', ')} — please enter Amount manually.`;
+    } else {
+      label.className = 'scan-label err';
+      label.textContent = 'Could not read details — try a clearer screenshot.';
+    }
+  } catch (err) {
+    bar.style.width = '0%';
+    label.className = 'scan-label err';
+    label.textContent = sanitizeString(err?.message || 'Scan failed. Try again.', 80);
+  }
+}
+
 function openExpenseModal(editId = null) {
   const modal = $('#expenseModal');
   const form = $('#expenseForm');
   form.reset();
+  clearScanPreview();
   $('#modalCurrency').textContent = state.settings.currency;
   buildPlaceSuggestions();
 
@@ -1430,6 +1519,7 @@ function openExpenseModal(editId = null) {
 }
 
 function closeExpenseModal() {
+  clearScanPreview();
   $('#expenseModal')?.classList.add('hidden');
 }
 
@@ -1768,6 +1858,12 @@ function bindEvents() {
         break;
       case 'close-modal':
         closeExpenseModal();
+        break;
+      case 'trigger-scan':
+        $('#receiptFileInput')?.click();
+        break;
+      case 'clear-scan':
+        clearScanPreview();
         break;
       case 'delete-editing': {
         const id = $('#expId').value;
@@ -2162,6 +2258,43 @@ function bindEvents() {
   });
   window.addEventListener('focus', checkDateRollover);
   setInterval(checkDateRollover, 60000);
+
+  // Payment screenshot OCR input, drag-and-drop & clipboard paste inside Add Expense modal
+  $('#receiptFileInput')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (file) await handleReceiptScan(file);
+  });
+
+  const scanDropZone = $('#scanDropZone');
+  if (scanDropZone) {
+    scanDropZone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      scanDropZone.classList.add('drag-over');
+    });
+    scanDropZone.addEventListener('dragleave', () => scanDropZone.classList.remove('drag-over'));
+    scanDropZone.addEventListener('drop', async (e) => {
+      e.preventDefault();
+      scanDropZone.classList.remove('drag-over');
+      const file = e.dataTransfer?.files?.[0];
+      if (file) await handleReceiptScan(file);
+    });
+  }
+
+  document.addEventListener('paste', async (e) => {
+    const modalOpen = !$('#expenseModal')?.classList.contains('hidden');
+    if (!modalOpen) return;
+    const items = e.clipboardData?.items || [];
+    for (const item of items) {
+      if (item.type && item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) {
+          e.preventDefault();
+          await handleReceiptScan(file);
+        }
+        break;
+      }
+    }
+  });
 
   // Import file input
   $('#importFileInput')?.addEventListener('change', async (e) => {
