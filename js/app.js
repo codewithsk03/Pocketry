@@ -1256,7 +1256,7 @@ function renderSettings() {
       <div class="card">
         <div class="card-header">
           <h3 class="card-title">Install on Phone & Laptop (Chrome)</h3>
-          ${state.deferredInstallPrompt ? `<button type="button" class="btn btn-primary btn-sm" data-action="install-app">Install Now</button>` : ''}
+          <button type="button" class="btn btn-primary btn-sm" data-action="install-app">Install Now</button>
         </div>
         <ol class="install-steps">
           <li><strong>Android Phone (Chrome):</strong> Open this app URL in Chrome → tap the <strong>⋮ menu</strong> → choose <strong>“Add to Home screen”</strong> or <strong>“Install app”</strong>.</li>
