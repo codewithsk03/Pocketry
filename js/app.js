@@ -117,7 +117,6 @@ const state = {
     status: 'unconfigured', // unconfigured | connecting | signed_out | syncing | synced | offline | error
     user: null,
     message: '',
-    guestMode: false,
     guestPendingCount: 0,
   },
   deferredInstallPrompt: null,
@@ -518,11 +517,10 @@ function openAuthOverlay({ allowClose = false, mode = 'login', info = '' } = {})
   setAuthMode(mode);
   const configured = isCloudConfigured();
   $('#authCloseBtn')?.classList.toggle('hidden', !allowClose);
-  $('#authGuestBtn')?.classList.toggle('hidden', !allowClose && configured && !state.cloud.guestMode ? false : false);
   if (info) {
     showAuthAlert(info, 'info');
   } else if (!configured) {
-    showAuthAlert('Account sign-in is currently unavailable. You can continue offline on this device.', 'info');
+    showAuthAlert('Account sign-in is currently unavailable. Please try again shortly.', 'info');
   }
   $('#authOverlay')?.classList.remove('hidden');
 }
@@ -2462,11 +2460,6 @@ function bindEvents() {
       case 'close-auth':
         closeAuthOverlay();
         break;
-      case 'auth-continue-guest':
-        state.cloud.guestMode = true;
-        closeAuthOverlay();
-        showToast('Using offline mode on this device only');
-        break;
       case 'auth-forgot': {
         const email = sanitizeString($('#loginEmail')?.value, 120);
         if (!email) {
@@ -2488,7 +2481,7 @@ function bindEvents() {
         } catch (err) {
           const msg = isCloudConfigured()
             ? friendlyAuthError(err)
-            : 'Account sign-in is currently unavailable. You can continue offline on this device.';
+            : 'Account sign-in is currently unavailable. Please try again shortly.';
           showAuthAlert(msg);
           showToast(msg);
         }
@@ -2520,14 +2513,14 @@ function bindEvents() {
           await clearScopeData(oldUid);
         }
         state.cloud.user = null;
-        state.cloud.guestMode = false;
         state.cloud.guestPendingCount = 0;
         setActiveScope(null);
         resetInMemoryData();
         applyTheme(state.settings.theme);
         applyPrivacy();
         render();
-        openAuthOverlay({ allowClose: !isCloudConfigured(), mode: 'login', info: 'Logged out safely.' });
+        openAuthOverlay({ allowClose: !isCloudConfigured(), mode: 'login' });
+        showToast('Successfully logged out');
         break;
       }
       case 'cloud-sync-now':
@@ -2742,7 +2735,7 @@ function bindEvents() {
   $('#loginForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!isCloudConfigured()) {
-      showAuthAlert('Account sign-in is currently unavailable. You can continue offline on this device.', 'info');
+      showAuthAlert('Account sign-in is currently unavailable. Please try again shortly.', 'info');
       return;
     }
     const email = sanitizeString($('#loginEmail').value, 120);
@@ -2765,7 +2758,7 @@ function bindEvents() {
   $('#signupForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!isCloudConfigured()) {
-      showAuthAlert('Account sign-in is currently unavailable. You can continue offline on this device.', 'info');
+      showAuthAlert('Account sign-in is currently unavailable. Please try again shortly.', 'info');
       return;
     }
     const name = sanitizeString($('#signupName').value, 40);
@@ -2996,7 +2989,6 @@ async function init() {
       state.settings = userLocal.settings;
       state.storage.usingFallback = userLocal.usingFallback;
       state.profile = await loadProfile();
-      state.cloud.guestMode = false;
       state.cloud.guestPendingCount = await peekGuestExpenseCount();
 
       applyTheme(state.settings.theme);
@@ -3012,7 +3004,7 @@ async function init() {
       }
     },
     onSignedOut: async () => {
-      if (!state.cloud.guestMode && isCloudConfigured()) {
+      if (isCloudConfigured()) {
         resetInMemoryData();
         setActiveScope(null);
         render();
