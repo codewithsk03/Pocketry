@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pocketry-v34';
+const CACHE_NAME = 'pocketry-v35';
 const ASSETS = [
   './',
   './index.html',
