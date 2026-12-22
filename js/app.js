@@ -553,21 +553,11 @@ function renderCloudCard() {
   const { status, user, message, guestPendingCount } = state.cloud;
 
   if (user) {
-    const pillCls = status === 'synced' ? '' : 'standard';
-    const pillText =
-      status === 'synced'
-        ? '● Synced'
-        : status === 'syncing'
-          ? '● Syncing…'
-          : status === 'offline'
-            ? '● Offline'
-            : '● Attention';
     const initial = (user.displayName || user.email || 'U').charAt(0).toUpperCase();
     return `
       <div class="card">
         <div class="card-header">
           <h3 class="card-title">Account</h3>
-          <span class="status-pill ${pillCls}">${escapeHtml(pillText)}</span>
         </div>
         <div class="cloud-user-row">
           ${user.photoURL ? `<img src="${escapeHtml(user.photoURL)}" alt="" class="cloud-avatar" width="38" height="38" referrerpolicy="no-referrer" />` : `<div class="cloud-avatar fallback">${escapeHtml(initial)}</div>`}
