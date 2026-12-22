@@ -1580,6 +1580,7 @@ async function startCameraStream(facing = 'environment') {
 }
 
 let permResolver = null;
+let permModalMode = 'request';
 const PERM_ICON_SVG = {
   camera:
     '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>',
@@ -1593,7 +1594,8 @@ function getPermKey(kind) {
 
 function getPermissionState(kind) {
   try {
-    if (localStorage.getItem(getPermKey(kind)) === 'always') return 'always';
+    const saved = localStorage.getItem(getPermKey(kind));
+    if (saved === 'always' || saved === 'deny') return saved;
     if (sessionStorage.getItem(getPermKey(kind)) === 'session') return 'session';
   } catch {
     // Ignore storage errors
@@ -1603,8 +1605,8 @@ function getPermissionState(kind) {
 
 function setPermissionState(kind, mode) {
   try {
-    if (mode === 'always') {
-      localStorage.setItem(getPermKey(kind), 'always');
+    if (mode === 'always' || mode === 'deny') {
+      localStorage.setItem(getPermKey(kind), mode);
       sessionStorage.removeItem(getPermKey(kind));
     } else if (mode === 'session') {
       localStorage.removeItem(getPermKey(kind));
@@ -1621,23 +1623,33 @@ function setPermissionState(kind, mode) {
 function formatPermLabel(mode) {
   if (mode === 'always') return 'Always Allowed';
   if (mode === 'session') return 'While Using App';
+  if (mode === 'deny') return 'Denied';
   return 'Ask Every Time';
 }
 
-function closePermissionModal(choice = 'deny') {
+function closePermissionModal(choice = 'cancel') {
   $('#permissionModal')?.classList.add('hidden');
+  const resolvedChoice = choice === 'cancel' ? (permModalMode === 'manage' ? null : 'deny') : choice;
+  permModalMode = 'request';
   if (permResolver) {
     const resolve = permResolver;
     permResolver = null;
-    resolve(choice);
+    resolve(resolvedChoice);
   }
 }
 
 async function requestAppPermission(kind) {
   const existing = getPermissionState(kind);
   if (existing === 'always' || existing === 'session') return true;
+  if (existing === 'deny') {
+    showToast(`${kind === 'camera' ? 'Camera' : 'Gallery'} is denied — update it in Settings → App Permissions.`);
+    return false;
+  }
 
   const isCam = kind === 'camera';
+  permModalMode = 'request';
+  $('#permOnceBtn')?.classList.remove('hidden');
+  $('#permAskBtn')?.classList.add('hidden');
   const choice = await new Promise((resolve) => {
     permResolver = resolve;
     $('#permModalIcon').innerHTML = PERM_ICON_SVG[isCam ? 'camera' : 'gallery'];
@@ -1659,9 +1671,34 @@ async function requestAppPermission(kind) {
   return false;
 }
 
+async function openPermissionSettingsModal(kind) {
+  const isCam = kind === 'camera';
+  permModalMode = 'manage';
+  $('#permOnceBtn')?.classList.add('hidden');
+  $('#permAskBtn')?.classList.remove('hidden');
+  const choice = await new Promise((resolve) => {
+    permResolver = resolve;
+    $('#permModalIcon').innerHTML = PERM_ICON_SVG[isCam ? 'camera' : 'gallery'];
+    $('#permModalTitle').textContent = isCam ? 'Camera Permission' : 'Gallery / Files Permission';
+    $('#permModalMessage').textContent = isCam
+      ? 'Choose how Pocketry should access your camera for receipt photo scanning.'
+      : 'Choose how Pocketry should access your gallery or files for screenshot scanning.';
+    $('#permissionModal')?.classList.remove('hidden');
+  });
+
+  if (!choice) return;
+  setPermissionState(kind, choice);
+  renderSettings();
+  showToast(`${isCam ? 'Camera' : 'Gallery'} permission: ${formatPermLabel(choice)}`);
+}
+
 function renderPermissionsCard() {
   const camState = getPermissionState('camera');
   const galState = getPermissionState('gallery');
+  const camBtnCls = camState === 'ask' || camState === 'deny' ? 'btn-primary' : 'btn-secondary';
+  const camBtnTxt = camState === 'ask' || camState === 'deny' ? 'Give Permission' : 'Change';
+  const galBtnCls = galState === 'ask' || galState === 'deny' ? 'btn-primary' : 'btn-secondary';
+  const galBtnTxt = galState === 'ask' || galState === 'deny' ? 'Give Permission' : 'Change';
   return `
     <div class="card">
       <div class="card-header">
@@ -1673,7 +1710,7 @@ function renderPermissionsCard() {
           <span>Current: ${escapeHtml(formatPermLabel(camState))}</span>
         </div>
         <div class="setting-control">
-          <button type="button" class="btn btn-secondary btn-sm" data-reset-perm="camera" ${camState === 'ask' ? 'disabled' : ''}>Reset</button>
+          <button type="button" class="btn ${camBtnCls} btn-sm" data-manage-perm="camera">${camBtnTxt}</button>
         </div>
       </div>
       <div class="setting-row">
@@ -1682,7 +1719,7 @@ function renderPermissionsCard() {
           <span>Current: ${escapeHtml(formatPermLabel(galState))}</span>
         </div>
         <div class="setting-control">
-          <button type="button" class="btn btn-secondary btn-sm" data-reset-perm="gallery" ${galState === 'ask' ? 'disabled' : ''}>Reset</button>
+          <button type="button" class="btn ${galBtnCls} btn-sm" data-manage-perm="gallery">${galBtnTxt}</button>
         </div>
       </div>
     </div>
@@ -2334,13 +2371,10 @@ function bindEvents() {
       return;
     }
 
-    // Reset saved permission in Settings
-    const resetPerm = e.target.closest('[data-reset-perm]');
-    if (resetPerm) {
-      const kind = resetPerm.dataset.resetPerm;
-      setPermissionState(kind, 'ask');
-      renderSettings();
-      showToast(`${kind === 'camera' ? 'Camera' : 'Gallery'} permission reset to Ask Every Time`);
+    // Open permission chooser in Settings
+    const managePerm = e.target.closest('[data-manage-perm]');
+    if (managePerm) {
+      openPermissionSettingsModal(managePerm.dataset.managePerm);
       return;
     }
 
@@ -2697,7 +2731,7 @@ function bindEvents() {
     if (e.target.id === 'cameraModal') closeCameraModal();
   });
   $('#permissionModal')?.addEventListener('click', (e) => {
-    if (e.target.id === 'permissionModal') closePermissionModal('deny');
+    if (e.target.id === 'permissionModal') closePermissionModal('cancel');
   });
   $('#ocrReviewModal')?.addEventListener('click', (e) => {
     if (e.target.id === 'ocrReviewModal') closeOcrReviewModal();
@@ -2887,7 +2921,7 @@ function bindEvents() {
         return;
       }
       if (!$('#permissionModal')?.classList.contains('hidden')) {
-        closePermissionModal('deny');
+        closePermissionModal('cancel');
         return;
       }
       if (!$('#cameraModal')?.classList.contains('hidden')) {
