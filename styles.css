@@ -1817,11 +1817,6 @@ button, input, select {
   background: var(--bg-subtle);
 }
 
-.auth-guest-btn {
-  margin-top: 8px;
-  font-size: 0.83rem;
-}
-
 .auth-privacy-note {
   margin-top: 14px;
   padding-top: 12px;
@@ -2528,7 +2523,7 @@ button, input, select {
   bottom: calc(var(--bottom-nav-h) + env(safe-area-inset-bottom) + 14px);
   left: 50%;
   transform: translateX(-50%);
-  z-index: 80;
+  z-index: 100;
   display: flex;
   flex-direction: column;
   gap: 8px;
