@@ -2653,6 +2653,7 @@ body:has(.auth-overlay:not(.hidden)) {
   padding: 8px;
   max-height: 56dvh;
   overflow: hidden;
+  touch-action: none;
 }
 
 .editor-canvas {
