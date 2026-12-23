@@ -111,10 +111,15 @@ function extractAmount(text) {
   }
 
   // 2. Context-based: amount near "Paid", "Sent", "Debited", "Total", "Amount"
-  const ctxRe = /(?:paid|sent|debited|total|amount|bill\s*amount)[^0-9\n]{0,18}([\d,]+(?:\.\d{1,2})?)/gi;
+  // Exclude date/time/recipient phrases like "Paid on 23 Dec", "Paid at 2:15 PM", "Paid to Shop 1"
+  const ctxRe = /(?:paid(?!\s+(?:on|at|to|via|by|using|from)\b)|sent(?!\s+(?:on|at|to|via|by|using|from)\b)|debited(?!\s+(?:on|at|from)\b)|total|amount|bill\s*amount)[^0-9\n]{0,18}([\d,]+(?:\.\d{1,2})?)/gi;
+  const ctxTrailingSkipRe = /^\s*(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?\b|[:\/\-]|%|[ap]\.?m\.?\b)/i;
   const ctxMatches = [];
   for (const m of cleanText.matchAll(ctxRe)) {
-    const val = parseNumberToken(m[1]);
+    const after = cleanText.slice(m.index + m[0].length, m.index + m[0].length + 14);
+    if (ctxTrailingSkipRe.test(after)) continue;
+    const rawNum = m[1].includes(',') ? m[1] : normalizeMisreadRupeeToken(m[1], cleanText);
+    const val = parseNumberToken(rawNum);
     if (val !== null) ctxMatches.push(val);
   }
   if (ctxMatches.length > 0) return Math.max(...ctxMatches);
