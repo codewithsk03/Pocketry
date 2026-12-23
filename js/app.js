@@ -2067,7 +2067,7 @@ async function handleExpenseSubmit(e) {
   const place = sanitizeString($('#expPlace').value, 80);
   const category = sanitizeString($('#expCategory').value, 80) || 'other';
   const date = sanitizeDate($('#expDate').value);
-  const time = sanitizeTime($('#expTime')?.value) || getCurrentTime24();
+  const time = sanitizeTime($('#expTime')?.value);
   const payment = sanitizePayment($('#expPayment').value);
   const note = sanitizeString($('#expNote').value, 160);
 
