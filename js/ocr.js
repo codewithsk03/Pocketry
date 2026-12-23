@@ -130,10 +130,32 @@ function extractAmount(text) {
   return null;
 }
 
+const CODE_LIKE_RE = /^(?:[A-Z]{2,6}\d{3,}[A-Z0-9]*|\d{3,}[A-Z]+[A-Z0-9]*|(?=[A-Z0-9]*\d{2,})[A-Z0-9]{10,}|(?:TXN|UTR|REF|ORD|ORDER|ID|NO|PAY|INV|BILL)[A-Z0-9_-]*\d[A-Z0-9_-]*)$/i;
+const UPI_ID_RE = /[a-z0-9._-]{2,}@[a-z]{2,}/i;
+const BANK_NOISE_RE = /\b(hdfc|icici|sbi|state\s*bank|axis|kotak|pnb|canara|bob|bank\s*of|union\s*bank|indusind|yes\s*bank|idfc|federal\s*bank|rbl|paytm\s*payments|airtel\s*payments|jio\s*payments|savings?\s*a\/c|current\s*a\/c|a\/c|ac\s*no|ifsc|utr|rrn|txn|transaction|reference|ref\s*no|order\s*id|debited|credited|account|balance|masked|xxxx|google\s*pay|phonepe|paytm|bhim|cred|amazon\s*pay|super\.money|successfully|completed|powered\s*by|verified|merchant\s*id|paid\s*from|paid\s*via|paid\s*using|secure\s*payment|money\s*sent|sent\s*using|upi\s*id|upi\s*pin|upi\s*ref|check\s*balance|need\s*help|view\s*details)\b/i;
+
+function isCodeLikeToken(s) {
+  const trimmed = String(s || '').trim();
+  if (!trimmed) return true;
+  const hasSpaces = /\s/.test(trimmed);
+  if (!hasSpaces) {
+    if (CODE_LIKE_RE.test(trimmed)) return true;
+    const digits = (trimmed.match(/\d/g) || []).length;
+    if (digits >= 3 && trimmed.length >= 6) return true;
+    return false;
+  }
+  // Reject multi-token lines where every token contains digits (e.g. "1234 5678 9012" or "ORD123 456")
+  const tokens = trimmed.split(/\s+/);
+  if (tokens.length > 0 && tokens.every((t) => /\d/.test(t))) return true;
+  return false;
+}
+
 function cleanMerchantName(raw) {
   let s = String(raw || '')
-    .replace(/^(paid\s+to|sent\s+to|money\s+sent\s+to|transferred\s+to|payment\s+to|paid\s+at|to|merchant)\s*[:\-]?\s*/i, '')
+    .replace(/^(paid\s+to|sent\s+to|money\s+sent\s+to|transferred\s+to|payment\s+to|paid\s+at|recipient|receiver|beneficiary|payee|merchant|to)\s*[:\-]?\s*/i, '')
     .replace(/[|•·<>]+/g, ' ')
+    // Strip trailing currency/amounts glued to the same line (e.g. "Zomato ₹349")
+    .replace(/\s*(?:₹|rs\.?|inr|¥|£|€)\s*[\d,]+(?:\.\d{1,2})?.*$/i, '')
     .replace(/\s+/g, ' ')
     .trim();
   // Remove trailing UPI IDs if glued onto same line
@@ -141,46 +163,74 @@ function cleanMerchantName(raw) {
   if (s.length < 2) return '';
   if (NOISE_LINE_RE.test(s)) return '';
   if (isLikelyStatusBarLine(s)) return '';
+  if (isCodeLikeToken(s)) return '';
   if (/^\d[\d\s\-()+%]+$/.test(s)) return ''; // phone number / percent only
   if (/^[a-z0-9._-]+@[a-z]+$/i.test(s)) {
-    // Convert merchant UPI handle into readable label (e.g. zomato.pay@icici -> zomato)
-    s = s.split('@')[0].replace(/[._-]+/g, ' ').trim();
+    const local = s.split('@')[0].replace(/[._-]+/g, ' ').trim();
+    // Don't turn phone-number UPI IDs (9876543210@ybl) into a fake name
+    if (/^\d+$/.test(local.replace(/\s+/g, '')) || local.length < 2) return '';
+    s = local;
   }
   // Reject strings that contain lots of non-letter symbols (e.g. OCR noise)
   const letters = (s.match(/[a-zA-Z]/g) || []).length;
-  if (letters < 2 || letters / s.replace(/\s+/g, '').length < 0.5) return '';
+  if (letters < 2 || letters / s.replace(/\s+/g, '').length < 0.55) return '';
   return sanitizeString(s, 60);
 }
 
 function extractPlace(text) {
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).filter((l) => !isLikelyStatusBarLine(l));
 
-  // 1. Explicit "Paid to / Sent to / Payment to" label (same line or next line)
+  // 1. Explicit "Paid to / Sent to / To / Recipient / Merchant" label (same line or next 1-2 lines)
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (/^(?:paid\s+to|sent\s+to|money\s+sent\s+to|transferred\s+to|payment\s+to|paid\s+at|to)\b/i.test(line)) {
+    if (/^(?:paid\s+to|sent\s+to|money\s+sent\s+to|transferred\s+to|payment\s+to|paid\s+at|recipient|receiver|beneficiary|payee|merchant|to)\b/i.test(line)) {
       const sameLine = cleanMerchantName(line);
       if (sameLine) return sameLine;
       for (let j = i + 1; j <= Math.min(i + 2, lines.length - 1); j++) {
+        if (BANK_NOISE_RE.test(lines[j])) continue;
         const nextLine = cleanMerchantName(lines[j]);
         if (nextLine) return nextLine;
       }
     }
-    const inlineTo = /(?:paid\s+to|sent\s+to|payment\s+to|paid\s+at)\s+(.+)/i.exec(line);
+    const inlineTo = /(?:paid\s+to|sent\s+to|payment\s+to|paid\s+at|recipient\s*:|payee\s*:|merchant\s*:)\s*(.+)/i.exec(line);
     if (inlineTo) {
       const m = cleanMerchantName(inlineTo[1]);
       if (m) return m;
     }
   }
 
-  // 2. Look for first clean merchant-looking line (skip dates, amounts, banking boilerplate & status bars)
-  for (const line of lines.slice(0, 14)) {
+  // 2. UPI ID anchor: on almost all Indian UPI receipts (GPay/PhonePe/Paytm/super.money/BHIM),
+  // the real person/merchant name sits directly ABOVE the UPI ID line (e.g. name@okicici / @ybl)
+  for (let i = 0; i < lines.length; i++) {
+    if (!UPI_ID_RE.test(lines[i])) continue;
+    for (let j = i - 1; j >= Math.max(0, i - 2); j--) {
+      const prev = lines[j];
+      if (NOISE_LINE_RE.test(prev) || BANK_NOISE_RE.test(prev)) continue;
+      if (/^[\d₹¥£€rs.,\s]+$/i.test(prev)) continue;
+      if (/^\d{1,2}[\/\-\s][a-z0-9]+[\/\-\s]\d{2,4}/i.test(prev)) continue;
+      const cleanedPrev = cleanMerchantName(prev);
+      if (cleanedPrev) return cleanedPrev;
+    }
+  }
+
+  // 3. Fallback: first clean merchant/person-looking line (skip dates, amounts, codes, banking boilerplate)
+  for (const line of lines.slice(0, 22)) {
     if (NOISE_LINE_RE.test(line)) continue;
+    if (BANK_NOISE_RE.test(line)) continue;
     if (/^\d{1,2}[\/\-\s][a-z0-9]+[\/\-\s]\d{2,4}/i.test(line)) continue;
     if (/^[\d₹¥£€rs.,\s]+$/i.test(line)) continue;
-    if (/(utr|transaction|debited|credited|account|bank\s*name|upi\s*(id|ref|pin)|balance|ifsc|masked|xxxx|\b\d{4}\s*\*{2,}|\*{4}|google pay|phonepe|paytm|successfully|completed|reference|powered by)/i.test(line)) continue;
+    if (/\b\d{4}\s*\*{2,}|\*{4}/i.test(line)) continue;
     if (line.length >= 3 && line.length <= 42 && /[a-zA-Z]{2,}/.test(line)) {
       const cleaned = cleanMerchantName(line);
+      if (cleaned) return cleaned;
+    }
+  }
+
+  // 4. Last fallback: clean readable handle from a non-numeric UPI ID
+  for (const line of lines) {
+    const upi = UPI_ID_RE.exec(line);
+    if (upi && !/^(paytmqr|q\d+|bharatpe)/i.test(upi[0])) {
+      const cleaned = cleanMerchantName(upi[0]);
       if (cleaned) return cleaned;
     }
   }
