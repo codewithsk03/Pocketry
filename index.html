@@ -558,6 +558,46 @@
     </div>
   </div>
 
+  <!-- On-Device Screenshot Editor Modal (Crop & Hide/Paint Sensitive Info) -->
+  <div class="modal-backdrop hidden" id="imgEditorModal" role="dialog" aria-modal="true" aria-labelledby="imgEditorTitle">
+    <div class="modal-sheet img-editor-sheet">
+      <div class="modal-head">
+        <h2 id="imgEditorTitle">Edit Screenshot</h2>
+        <button type="button" class="icon-btn" id="editorCloseBtn" aria-label="Cancel">&times;</button>
+      </div>
+
+      <div class="editor-toolbar">
+        <div class="editor-tool-group" role="group" aria-label="Editing tools">
+          <button type="button" class="editor-tool-btn active" id="editorCropBtn">Crop</button>
+          <button type="button" class="editor-tool-btn" id="editorPaintBtn">Hide / Paint</button>
+        </div>
+        <div class="editor-brush-row hidden" id="editorBrushRow" role="group" aria-label="Brush size">
+          <button type="button" class="editor-size-btn" data-brush-size="14" title="Small brush">S</button>
+          <button type="button" class="editor-size-btn active" data-brush-size="28" title="Medium brush">M</button>
+          <button type="button" class="editor-size-btn" data-brush-size="48" title="Large brush">L</button>
+        </div>
+        <div class="editor-tool-group">
+          <button type="button" class="btn btn-secondary btn-sm hidden" id="editorApplyCropBtn">Apply Crop</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="editorUndoBtn" disabled>Undo</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="editorResetBtn">Reset</button>
+        </div>
+      </div>
+
+      <p class="editor-hint" id="imgEditorHint">Drag on the image to crop just the payment details.</p>
+
+      <div class="editor-stage">
+        <canvas id="imgEditorCanvas" class="editor-canvas"></canvas>
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost btn-sm" id="editorSkipBtn">Skip</button>
+        <div class="modal-actions-right">
+          <button type="button" class="btn btn-primary" id="editorDoneBtn">Done &amp; Scan</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Hidden file input for JSON restore -->
   <input type="file" id="importFileInput" accept="application/json,.json" class="hidden" />
 
