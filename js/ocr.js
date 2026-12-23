@@ -1,4 +1,4 @@
-import { getTodayISO, pad2, sanitizeAmount, sanitizeDate, sanitizeString } from './state.js';
+import { getCurrentTime24, getTodayISO, pad2, sanitizeAmount, sanitizeDate, sanitizeString, sanitizeTime } from './state.js';
 
 const TESSERACT_CDN = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.esm.min.js';
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB
@@ -304,6 +304,31 @@ function extractDate(text) {
   return getTodayISO();
 }
 
+function extractTime(text) {
+  const rawLines = String(text || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  // Skip phone top status-bar line when extracting payment time (e.g. "2:35 ... 5G+ ... 18%")
+  const body = rawLines.filter((l) => !isLikelyStatusBarLine(l)).join('\n');
+
+  // 1. Explicit 12-hour time with AM/PM (e.g. "2:35 PM", "09:14 am", "11:05pm")
+  const m12 = /\b(0?[1-9]|1[0-2]):([0-5]\d)\s*(am|pm)\b/i.exec(body);
+  if (m12) {
+    let h = Number(m12[1]);
+    const mi = Number(m12[2]);
+    const isPm = m12[3].toLowerCase() === 'pm';
+    if (isPm && h !== 12) h += 12;
+    if (!isPm && h === 12) h = 0;
+    return sanitizeTime(`${pad2(h)}:${pad2(mi)}`);
+  }
+
+  // 2. 24-hour time near date/month or standalone receipt timestamp
+  const m24 = /\b([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?\b/.exec(body);
+  if (m24) {
+    return sanitizeTime(`${pad2(Number(m24[1]))}:${pad2(Number(m24[2]))}`);
+  }
+
+  return getCurrentTime24();
+}
+
 function extractPaymentMode(text) {
   if (/\b(credit\s*card|debit\s*card|visa|mastercard|rupay|card\s+ending|pos)\b/i.test(text)) return 'Card';
   if (/\b(neft|imps|rtgs|net\s*banking|bank\s*transfer)\b/i.test(text)) return 'Bank';
@@ -454,12 +479,14 @@ export function parsePaymentReceiptText(rawText, categories = []) {
   const amount = extractAmount(text);
   const place = extractPlace(text);
   const date = extractDate(text);
+  const time = extractTime(text);
   const payment = extractPaymentMode(text);
   const category = guessCategory(place, text, categories);
   return {
     amount,
     place,
     date,
+    time,
     payment,
     note: '',
     category,
