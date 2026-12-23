@@ -91,14 +91,14 @@ export function renderDonutChart(segments, total, currency, hideAmounts = false)
 export function renderDailyBarChart(items, currency, hideAmounts = false, mode = 'daily') {
   const isMonthly = mode === 'monthly';
   const maxVal = Math.max(...items.map((d) => d.total), 100);
-  const perItem = isMonthly ? 44 : 19;
+  const perItem = isMonthly ? 44 : 24;
   const w = Math.max(items.length * perItem + 24, 340);
   const h = 172;
   const chartH = 122;
   const topPad = 18;
   const leftPad = 12;
   const step = (w - leftPad * 2) / Math.max(items.length, 1);
-  const barW = isMonthly ? Math.max(16, Math.min(28, step - 12)) : Math.max(8, Math.min(16, step - 5));
+  const barW = isMonthly ? Math.max(16, Math.min(28, step - 12)) : Math.max(10, Math.min(16, step - 6));
 
   const bars = items
     .map((d, idx) => {
@@ -109,21 +109,20 @@ export function renderDailyBarChart(items, currency, hideAmounts = false, mode =
       const x = leftPad + idx * step + (step - barW) / 2;
       const y = topPad + (chartH - valH);
       const fill = d.total > 0 ? (isHighlight ? 'var(--accent)' : 'var(--primary)') : 'var(--bg-subtle)';
-      const showLabel = isMonthly ? true : (d.day === 1 || d.day % 5 === 0 || d.day === items.length);
       const tip = hideAmounts ? '••••' : formatMoney(d.total, currency);
       return `
         <g class="daily-bar" data-chart-label="${escapeHtml(fullLabel)}" data-day-date="${escapeHtml(d.date || '')}" data-day-total="${Number(d.total) || 0}">
           <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${valH.toFixed(1)}" rx="${isMonthly ? 6 : 4}" fill="${fill}">
             <title>${escapeHtml(fullLabel)}: ${escapeHtml(tip)}</title>
           </rect>
-          ${showLabel ? `<text x="${(x + barW / 2).toFixed(1)}" y="${h - 10}" text-anchor="middle" font-size="${isMonthly ? '10.5' : '10'}" fill="${isHighlight ? 'var(--text)' : 'var(--text-muted)'}" font-weight="${isHighlight ? '700' : '500'}">${escapeHtml(label)}</text>` : ''}
+          <text x="${(x + barW / 2).toFixed(1)}" y="${h - 10}" text-anchor="middle" font-size="${isMonthly ? '10.5' : '9.5'}" fill="${isHighlight ? 'var(--text)' : 'var(--text-muted)'}" font-weight="${isHighlight ? '700' : '500'}">${escapeHtml(label)}</text>
         </g>`;
     })
     .join('');
 
   return `
     <div class="chart-scroll">
-      <svg viewBox="0 0 ${w} ${h}" width="100%" style="min-width:${Math.min(w, isMonthly ? 480 : 460)}px;display:block;" role="img" aria-label="${isMonthly ? 'Monthly' : 'Daily'} spending bar chart">
+      <svg viewBox="0 0 ${w} ${h}" width="100%" style="min-width:${isMonthly ? Math.min(w, 480) : Math.min(w, 660)}px;display:block;" role="img" aria-label="${isMonthly ? 'Monthly' : 'Daily'} spending bar chart">
         <line x1="${leftPad}" y1="${topPad + chartH}" x2="${w - leftPad}" y2="${topPad + chartH}" stroke="var(--border)" stroke-width="1" />
         ${bars}
       </svg>
@@ -137,7 +136,7 @@ export function renderDailyBarChart(items, currency, hideAmounts = false, mode =
 export function renderLineChart(items, currency, hideAmounts = false, mode = 'daily') {
   const isMonthly = mode === 'monthly';
   const maxVal = Math.max(...items.map((d) => d.total), 100);
-  const perItem = isMonthly ? 46 : 20;
+  const perItem = isMonthly ? 46 : 24;
   const w = Math.max(items.length * perItem + 32, 340);
   const h = 176;
   const chartH = 122;
@@ -175,7 +174,6 @@ export function renderLineChart(items, currency, hideAmounts = false, mode = 'da
 
   const dotsAndLabels = pts
     .map((p) => {
-      const showLabel = isMonthly ? true : (p.d.day === 1 || p.d.day % 5 === 0 || p.d.day === items.length);
       const tip = hideAmounts ? '••••' : formatMoney(p.d.total, currency);
       const r = p.highlight ? 5 : p.d.total > 0 ? (isMonthly ? 4.2 : 3.2) : 2;
       const dotFill = p.highlight ? 'var(--accent)' : p.d.total > 0 ? 'var(--primary)' : 'var(--border)';
@@ -184,14 +182,14 @@ export function renderLineChart(items, currency, hideAmounts = false, mode = 'da
           <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${r}" fill="${dotFill}" stroke="var(--bg-elevated)" stroke-width="1.8">
             <title>${escapeHtml(p.fullLabel)}: ${escapeHtml(tip)}</title>
           </circle>
-          ${showLabel ? `<text x="${p.x.toFixed(1)}" y="${h - 10}" text-anchor="middle" font-size="${isMonthly ? '10.5' : '10'}" fill="${p.highlight ? 'var(--text)' : 'var(--text-muted)'}" font-weight="${p.highlight ? '700' : '500'}">${escapeHtml(p.label)}</text>` : ''}
+          <text x="${p.x.toFixed(1)}" y="${h - 10}" text-anchor="middle" font-size="${isMonthly ? '10.5' : '9.5'}" fill="${p.highlight ? 'var(--text)' : 'var(--text-muted)'}" font-weight="${p.highlight ? '700' : '500'}">${escapeHtml(p.label)}</text>
         </g>`;
     })
     .join('');
 
   return `
     <div class="chart-scroll">
-      <svg viewBox="0 0 ${w} ${h}" width="100%" style="min-width:${Math.min(w, isMonthly ? 480 : 460)}px;display:block;" role="img" aria-label="${isMonthly ? 'Monthly' : 'Daily'} spending line chart">
+      <svg viewBox="0 0 ${w} ${h}" width="100%" style="min-width:${isMonthly ? Math.min(w, 480) : Math.min(w, 660)}px;display:block;" role="img" aria-label="${isMonthly ? 'Monthly' : 'Daily'} spending line chart">
         ${gridLines}
         <line x1="${leftPad}" y1="${baseY}" x2="${w - rightPad}" y2="${baseY}" stroke="var(--border)" stroke-width="1.2" />
         ${areaPath ? `<path d="${areaPath}" fill="var(--accent)" opacity="0.14" />` : ''}
