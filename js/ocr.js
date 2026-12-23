@@ -51,10 +51,14 @@ function parseNumberToken(raw) {
   return sanitizeAmount(n);
 }
 
+const RECEIPT_DATE_WORD_RE = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|today|yesterday|paid|completed|sent)\b/i;
+
 function isLikelyStatusBarLine(line) {
   const s = String(line || '').trim();
   if (!s) return true;
   if (STATUS_BAR_RE.test(s)) return true;
+  // Never treat a real payment date/timestamp line (e.g. "23 Dec 26 | 2:15 PM" or "02:15 PM, 23 Dec") as status bar
+  if (RECEIPT_DATE_WORD_RE.test(s)) return false;
   // Detect OCR'd icon-bar soup like "2:35 ut Wa See? 56+ tl il J 18%"
   if (/^\d{1,2}:\d{2}\b/.test(s) && s.split(/\s+/).length >= 3) return true;
   const tokens = s.split(/\s+/).filter(Boolean);
@@ -326,8 +330,8 @@ function extractTime(text) {
   // Mark phone status bar lines (including standalone clock on line 0/1 with no date/payment keyword)
   const dateLineRe = /(\b\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}|\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}|\d{4}-\d{2}-\d{2}|\btoday\b|\byesterday\b)/i;
   const timeCtxRe = /\b(time|paid\s+on|paid\s+at|completed\s+on|completed\s+at|sent\s+on|on\s+\d|date\s*&?\s*time|timestamp)\b/i;
-  const time12Re = /\b([0Oo]?[1-9]|1[0-2])[:.;]([0-5Oo][0-9Oo])(?:[:.;][0-5]\d)?\s*([ap])\.?\s*([mn])\.?\b/i;
-  const time24Re = /\b([01Oo]?[0-9]|2[0-3]):([0-5][0-9])(?::[0-5]\d)?\b/;
+  const time12Re = /(?:^|[^0-9])([0Oo]?[1-9]|1[0-2])[:.;,]([0-5Oo][0-9Oo])(?:[:.;][0-5]\d)?\s*([ap])\.?\s*([mn])\.?(?![a-zA-Z])/i;
+  const time24Re = /(?:^|[^0-9])([01Oo]?[0-9]|2[0-3]):([0-5][0-9])(?::[0-5]\d)?(?![0-9])/;
 
   const bodyLines = rawLines.filter((l, idx) => {
     if (isLikelyStatusBarLine(l)) return false;
@@ -509,8 +513,8 @@ async function preprocessImageForOcr(file) {
     for (let i = 0; i < d.length; i += 4) {
       let lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
       if (isDark) lum = 255 - lum;
-      // Gentle contrast boost so muted grey/gold text pops without killing anti-aliasing
-      lum = Math.max(0, Math.min(255, Math.round((lum - 128) * 1.28 + 128)));
+      // Stronger mid-light contrast boost so small grey receipt timestamps pop cleanly for OCR
+      lum = Math.max(0, Math.min(255, Math.round((lum - 165) * 1.48 + 165)));
       d[i] = lum;
       d[i + 1] = lum;
       d[i + 2] = lum;
