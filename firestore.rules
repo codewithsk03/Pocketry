@@ -12,7 +12,7 @@ rules_version = '2';
 //
 // Collection: /users/{userId}/expenses/{expenseId}
 // Document ID: ^[a-zA-Z0-9_-]{1,80}$ (enforced on create & update)
-// Exact Fields (all required; no extra fields permitted):
+// Required Fields (no extra fields permitted except optional `time`):
 //   - amount: number (int|float), > 0 && <= 1000000000
 //   - place: string, length 1..80, non-whitespace
 //   - category: string, matches ^[a-zA-Z0-9_-]{1,80}$
@@ -23,6 +23,8 @@ rules_version = '2';
 //   - note: string, length 0..160
 //   - createdAt: number (int|float), > 0 && <= 9007199254740991 (IMMUTABLE on update)
 //   - updatedAt: number (int|float), > 0 && <= 9007199254740991
+// Optional Fields:
+//   - time: string, empty string "" OR 24-hour HH:MM matching ^([01][0-9]|2[0-3]):[0-5][0-9]$
 //
 // Collection: /users/{userId}/categories/{categoryId}
 // Document ID: ^[a-zA-Z0-9_-]{1,80}$ (enforced on create & update)
@@ -135,6 +137,14 @@ service cloud.firestore {
         dateStr.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
     }
 
+    // Validate 24-hour HH:MM time string or empty string
+    function isValidTimeString(timeStr) {
+      return timeStr is string &&
+        (timeStr == '' ||
+          (timeStr.size() == 5 &&
+            timeStr.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')));
+    }
+
     // Validate 6-digit hex color string (#RRGGBB)
     function isValidHexColor(color) {
       return color is string &&
@@ -146,7 +156,7 @@ service cloud.firestore {
     // ===============================================================
 
     function isValidExpense(data) {
-      return hasExactFields(data, [
+      return hasRequiredFields(data, [
           'amount',
           'place',
           'category',
@@ -156,12 +166,24 @@ service cloud.firestore {
           'createdAt',
           'updatedAt'
         ]) &&
+        hasOnlyAllowedFields(data, [
+          'amount',
+          'place',
+          'category',
+          'date',
+          'payment',
+          'note',
+          'createdAt',
+          'updatedAt',
+          'time'
+        ]) &&
         isFiniteNumber(data.amount) &&
         data.amount > 0 &&
         data.amount <= 1000000000 &&
         isValidNonEmptyString(data.place, 80) &&
         isValidId(data.category) &&
         isValidDateString(data.date) &&
+        (!('time' in data) || isValidTimeString(data.time)) &&
         data.payment is string &&
         data.payment in ['UPI', 'Cash', 'Card', 'Bank', 'Wallet'] &&
         data.note is string &&
