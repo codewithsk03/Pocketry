@@ -1842,7 +1842,7 @@ function openOcrReviewModal(parsed, previewUrl, detectedFields) {
   placeEl.value = parsed.place || '';
   dateEl.value = parsed.date || getTodayISO();
   payEl.value = parsed.payment || 'UPI';
-  noteEl.value = parsed.note || '';
+  noteEl.value = '';
 
   amtEl.classList.toggle('field-missing', parsed.amount === null);
   placeEl.classList.toggle('field-missing', !parsed.place);
@@ -1964,9 +1964,6 @@ async function handleReceiptScan(file) {
     if (parsed.category) {
       renderCategoryPicker(parsed.category);
       filled.push('Category');
-    }
-    if (parsed.note && !$('#expNote').value.trim()) {
-      $('#expNote').value = parsed.note;
     }
 
     bar.style.width = '100%';
