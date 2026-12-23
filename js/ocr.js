@@ -1,4 +1,4 @@
-import { getCurrentTime24, getTodayISO, pad2, sanitizeAmount, sanitizeDate, sanitizeString, sanitizeTime } from './state.js';
+import { getTodayISO, pad2, sanitizeAmount, sanitizeDate, sanitizeString, sanitizeTime } from './state.js';
 
 const TESSERACT_CDN = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.esm.min.js';
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB
@@ -304,29 +304,62 @@ function extractDate(text) {
   return getTodayISO();
 }
 
+function parseTimeMatch(rawH, rawM, meridiem) {
+  let h = Number(rawH);
+  const mi = Number(rawM);
+  if (!Number.isInteger(h) || !Number.isInteger(mi) || mi < 0 || mi > 59) return '';
+  if (meridiem) {
+    if (h < 1 || h > 12) return '';
+    const isPm = meridiem.toLowerCase().startsWith('p');
+    if (isPm && h !== 12) h += 12;
+    if (!isPm && h === 12) h = 0;
+  } else if (h < 0 || h > 23) {
+    return '';
+  }
+  return sanitizeTime(`${pad2(h)}:${pad2(mi)}`);
+}
+
 function extractTime(text) {
   const rawLines = String(text || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   // Skip phone top status-bar line when extracting payment time (e.g. "2:35 ... 5G+ ... 18%")
-  const body = rawLines.filter((l) => !isLikelyStatusBarLine(l)).join('\n');
+  const bodyLines = rawLines.filter((l) => !isLikelyStatusBarLine(l));
+  const body = bodyLines.join('\n');
 
-  // 1. Explicit 12-hour time with AM/PM (e.g. "2:35 PM", "09:14 am", "11:05pm")
-  const m12 = /\b(0?[1-9]|1[0-2]):([0-5]\d)\s*(am|pm)\b/i.exec(body);
-  if (m12) {
-    let h = Number(m12[1]);
-    const mi = Number(m12[2]);
-    const isPm = m12[3].toLowerCase() === 'pm';
-    if (isPm && h !== 12) h += 12;
-    if (!isPm && h === 12) h = 0;
-    return sanitizeTime(`${pad2(h)}:${pad2(mi)}`);
+  const dateLineRe = /(\b\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}|\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}|\d{4}-\d{2}-\d{2})/i;
+  const time12Re = /\b(0?[1-9]|1[0-2])[:.;]([0-5]\d)(?:[:.;][0-5]\d)?\s*([ap])\.?\s*([mn])\.?\b/i;
+  const time24Re = /\b([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?\b/;
+
+  // 1. Highest confidence: payment time on the same line as the payment date (never the status bar)
+  for (const line of bodyLines) {
+    if (!dateLineRe.test(line)) continue;
+    const m12 = time12Re.exec(line);
+    if (m12) {
+      const t = parseTimeMatch(m12[1], m12[2], m12[3]);
+      if (t) return t;
+    }
+    const m24 = time24Re.exec(line);
+    if (m24) {
+      const t = parseTimeMatch(m24[1], m24[2], '');
+      if (t) return t;
+    }
   }
 
-  // 2. 24-hour time near date/month or standalone receipt timestamp
-  const m24 = /\b([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?\b/.exec(body);
-  if (m24) {
-    return sanitizeTime(`${pad2(Number(m24[1]))}:${pad2(Number(m24[2]))}`);
+  // 2. Any explicit 12-hour time with AM/PM (handles OCR typos like "2.35 pm", "2:35pm", "2:35 p.m.", "2:35 pn")
+  const m12Body = time12Re.exec(body);
+  if (m12Body) {
+    const t = parseTimeMatch(m12Body[1], m12Body[2], m12Body[3]);
+    if (t) return t;
   }
 
-  return getCurrentTime24();
+  // 3. Any explicit 24-hour HH:MM time in the receipt body
+  const m24Body = time24Re.exec(body);
+  if (m24Body) {
+    const t = parseTimeMatch(m24Body[1], m24Body[2], '');
+    if (t) return t;
+  }
+
+  // Never fake the upload time as the payment time — leave blank so user knows to enter it if missing
+  return '';
 }
 
 function extractPaymentMode(text) {
@@ -544,11 +577,11 @@ export async function scanPaymentScreenshot(file, categories = [], onProgress = 
       parsed.amount = pixelFixed;
     }
 
-    // Retry with sparse-text layout mode when hero bold amount or merchant was missed
-    if (parsed.amount === null || !parsed.place) {
+    // Retry with sparse-text layout mode when hero bold amount, merchant, or payment time was missed
+    if (parsed.amount === null || !parsed.place || !parsed.time) {
       passOffset = 52;
       passSpan = 20;
-      onProgress({ label: 'Double-checking amount & merchant…', pct: 82 });
+      onProgress({ label: 'Double-checking amount, merchant & time…', pct: 82 });
       try {
         await worker.setParameters({ tessedit_pageseg_mode: '11' });
         const retryResult = await worker.recognize(prepared);
@@ -563,6 +596,9 @@ export async function scanPaymentScreenshot(file, categories = [], onProgress = 
         }
         if (!parsed.place && retryParsed.place) {
           parsed.place = retryParsed.place;
+        }
+        if (!parsed.time && retryParsed.time) {
+          parsed.time = retryParsed.time;
         }
         if (parsed.category === 'other' && retryParsed.category !== 'other') {
           parsed.category = retryParsed.category;
