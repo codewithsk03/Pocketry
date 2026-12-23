@@ -32,6 +32,7 @@ export const MAX_AMOUNT = 1000000000; // 100 crore cap against absurd overflow
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const TIME_24_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,80}$/;
 const CONTROL_CHARS_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
 
@@ -66,6 +67,60 @@ export function sanitizeDate(dateStr) {
   return s;
 }
 
+export function sanitizeTime(timeStr) {
+  const s = String(timeStr ?? '').trim();
+  if (!s) return '';
+  return TIME_24_RE.test(s) ? s : '';
+}
+
+export function getCurrentTime24() {
+  const d = new Date();
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+export function formatTime12h(time24) {
+  const clean = sanitizeTime(time24);
+  if (!clean) return '';
+  const [h, m] = clean.split(':').map(Number);
+  const ampm = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 || 12;
+  return `${h12}:${pad2(m)} ${ampm}`;
+}
+
+export function getExpenseDisplayTime(exp) {
+  if (!exp) return '';
+  if (exp.time && TIME_24_RE.test(String(exp.time))) {
+    return formatTime12h(exp.time);
+  }
+  const ts = Number(exp.createdAt);
+  if (Number.isFinite(ts) && ts > 0) {
+    const d = new Date(ts);
+    return formatTime12h(`${pad2(d.getHours())}:${pad2(d.getMinutes())}`);
+  }
+  return '';
+}
+
+export function getExpenseTime24(exp) {
+  if (!exp) return '';
+  if (exp.time && TIME_24_RE.test(String(exp.time))) return String(exp.time);
+  const ts = Number(exp.createdAt);
+  if (Number.isFinite(ts) && ts > 0) {
+    const d = new Date(ts);
+    return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  }
+  return '';
+}
+
+export function buildTimestampFromDateTime(isoDate, time24, fallback = Date.now()) {
+  const cleanDate = sanitizeDate(isoDate);
+  const cleanTime = sanitizeTime(time24);
+  if (!cleanDate || !cleanTime) return fallback;
+  const [y, mo, d] = cleanDate.split('-').map(Number);
+  const [h, mi] = cleanTime.split(':').map(Number);
+  const dt = new Date(y, mo - 1, d, h, mi, 0, 0);
+  return Number.isFinite(dt.getTime()) && dt.getTime() > 0 ? dt.getTime() : fallback;
+}
+
 export function sanitizeAmount(val) {
   const n = Number(val);
   if (!Number.isFinite(n) || n <= 0 || n > MAX_AMOUNT) return null;
@@ -85,6 +140,7 @@ export function sanitizeExpense(raw) {
     place,
     category: sanitizeId(raw.category, () => 'other'),
     date,
+    time: sanitizeTime(raw.time),
     payment: sanitizePayment(raw.payment),
     note: sanitizeString(raw.note, 160),
     createdAt: Number.isFinite(Number(raw.createdAt)) && Number(raw.createdAt) > 0 ? Number(raw.createdAt) : now,
@@ -235,11 +291,12 @@ export function expensesToCSV(expenses, categories) {
     }
     return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
-  const header = ['Date', 'Amount', 'Where', 'Category', 'Payment Mode', 'Note'];
+  const header = ['Date', 'Time', 'Amount', 'Where', 'Category', 'Payment Mode', 'Note'];
   const rows = [...expenses]
-    .sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0))
+    .sort((a, b) => b.date.localeCompare(a.date) || (getExpenseTime24(b) || '').localeCompare(getExpenseTime24(a) || '') || (b.createdAt || 0) - (a.createdAt || 0))
     .map((e) => [
       e.date,
+      getExpenseDisplayTime(e),
       Number(e.amount).toFixed(2),
       e.place,
       catMap.get(e.category) || e.category,
