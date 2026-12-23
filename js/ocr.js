@@ -97,11 +97,15 @@ function extractAmount(text) {
   const rawLines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const lines = rawLines.filter((l) => !isLikelyStatusBarLine(l));
   const cleanText = lines.join('\n');
+  const nonPaymentLineRe = /\b(cashback|earned|reward|rewards|saved|savings|discount|offer|offers|bonus|wallet\s*balance|available\s*balance|closing\s*balance|coins|supercoins|points|fee|convenience|gst|tax|kb\/s|mb\/s)\b/i;
+  const paymentLines = lines.filter((l) => !nonPaymentLineRe.test(l));
+  const paymentText = paymentLines.join('\n');
 
   // 1. Highest confidence: explicit currency marker (₹, Rs, Rs., INR, plus common OCR lookalikes ¥ £ €)
+  // Ignore cashback/reward/balance/fee lines so e.g. "Earned ₹0.41 cashback" doesn't beat hero "7195" (₹195)
   const currencyMatches = [];
   const curRe = /(?:₹|rs\.?|inr|¥|£|€)\s*([\d,]+(?:\.\d{1,2})?)/gi;
-  for (const m of cleanText.matchAll(curRe)) {
+  for (const m of paymentText.matchAll(curRe)) {
     const val = parseNumberToken(m[1]);
     if (val !== null) currencyMatches.push(val);
   }
@@ -115,8 +119,8 @@ function extractAmount(text) {
   const ctxRe = /(?:paid(?!\s+(?:on|at|to|via|by|using|from)\b)|sent(?!\s+(?:on|at|to|via|by|using|from)\b)|debited(?!\s+(?:on|at|from)\b)|total|amount|bill\s*amount)[^0-9\n]{0,18}([\d,]+(?:\.\d{1,2})?)/gi;
   const ctxTrailingSkipRe = /^\s*(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?\b|[:\/\-]|%|[ap]\.?m\.?\b)/i;
   const ctxMatches = [];
-  for (const m of cleanText.matchAll(ctxRe)) {
-    const after = cleanText.slice(m.index + m[0].length, m.index + m[0].length + 14);
+  for (const m of paymentText.matchAll(ctxRe)) {
+    const after = paymentText.slice(m.index + m[0].length, m.index + m[0].length + 14);
     if (ctxTrailingSkipRe.test(after)) continue;
     const rawNum = m[1].includes(',') ? m[1] : normalizeMisreadRupeeToken(m[1], cleanText);
     const val = parseNumberToken(rawNum);
@@ -126,7 +130,7 @@ function extractAmount(text) {
 
   // 3. Fallback: standalone amount line where Tesseract misread ₹ as F/R/T/Z/7/=/•/etc. or dropped ₹ completely
   const heroCandidates = [];
-  for (const line of lines.slice(0, 18)) {
+  for (const line of paymentLines.slice(0, 18)) {
     // Skip lines that look like dates, times, percentages, or phone numbers
     if (/\d{1,2}:\d{2}|\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\b|%/i.test(line)) {
       continue;
@@ -145,9 +149,8 @@ function extractAmount(text) {
     }
   }
   if (heroCandidates.length > 0) {
-    const formatted = heroCandidates.filter((c) => c.hasFormat);
-    const pool = formatted.length > 0 ? formatted : heroCandidates;
-    return Math.max(...pool.map((c) => c.val));
+    // Prefer largest candidate so small decimal noise (e.g. "68.67" / "0.41") never beats hero "195"
+    return Math.max(...heroCandidates.map((c) => c.val));
   }
 
   // 4. Last fallback: explicit "amount" token with a misread single prefix on same line as checkmark garbage
