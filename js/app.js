@@ -71,6 +71,7 @@ import {
 } from './cloud.js';
 import { renderDailyBarChart, renderLineChart, renderPieChart } from './charts.js';
 import { scanPaymentScreenshot } from './ocr.js';
+import { cancelImageEditor, isImageEditorOpen, openImageEditor } from './image-editor.js';
 
 function getNow() {
   return new Date();
@@ -1941,6 +1942,14 @@ async function handleOcrReviewSubmit(e) {
 
 async function handleReceiptScan(file) {
   if (!file) return;
+  const editedFile = await openImageEditor(file);
+  if (!editedFile) {
+    // User cancelled editor before scanning
+    if ($('#receiptFileInput')) $('#receiptFileInput').value = '';
+    if ($('#cameraFileInput')) $('#cameraFileInput').value = '';
+    return;
+  }
+  file = editedFile;
   clearScanPreview();
   const wrap = $('#scanStatusWrap');
   const img = $('#scanPreviewImg');
@@ -2937,6 +2946,10 @@ function bindEvents() {
   document.addEventListener('keydown', (e) => {
     const authOpen = !$('#authOverlay')?.classList.contains('hidden');
     if (e.key === 'Escape') {
+      if (isImageEditorOpen()) {
+        cancelImageEditor();
+        return;
+      }
       if (!$('#ocrReviewModal')?.classList.contains('hidden')) {
         closeOcrReviewModal();
         return;
