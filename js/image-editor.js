@@ -95,6 +95,27 @@ function clampRect(r, maxW, maxH) {
   return { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
 }
 
+function fitCanvasDisplay() {
+  if (!editorState) return;
+  const { displayCanvas, workingCanvas, els } = editorState;
+  const stage = displayCanvas.parentElement;
+  const availW = Math.max(200, (stage?.clientWidth || window.innerWidth - 48) - 16);
+  const availH = Math.max(200, Math.min(440, Math.round(window.innerHeight * 0.52)));
+  const ratio = workingCanvas.width / Math.max(1, workingCanvas.height);
+
+  let cssW = availW;
+  let cssH = cssW / ratio;
+  if (cssH > availH) {
+    cssH = availH;
+    cssW = cssH * ratio;
+  }
+  displayCanvas.style.width = `${Math.max(1, Math.round(cssW))}px`;
+  displayCanvas.style.height = `${Math.max(1, Math.round(cssH))}px`;
+  if (els.hint && !editorState.renderedOnce) {
+    editorState.renderedOnce = true;
+  }
+}
+
 function drawPreview() {
   if (!editorState) return;
   const { displayCanvas, workingCanvas, cropRect, mode } = editorState;
@@ -102,8 +123,10 @@ function drawPreview() {
     displayCanvas.width = workingCanvas.width;
     displayCanvas.height = workingCanvas.height;
   }
+  fitCanvasDisplay();
   const ctx = displayCanvas.getContext('2d');
-  ctx.clearRect(0, 0, displayCanvas.width, displayCanvas.height);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, displayCanvas.width, displayCanvas.height);
   ctx.drawImage(workingCanvas, 0, 0);
 
   if (mode === 'crop' && cropRect && cropRect.w >= 12 && cropRect.h >= 12) {
@@ -227,15 +250,7 @@ function cleanup(resultFile) {
 }
 
 async function decodeImageForCanvas(file) {
-  if (typeof createImageBitmap === 'function') {
-    try {
-      const bmp = await createImageBitmap(file);
-      return { source: bmp, width: bmp.width, height: bmp.height, cleanup: () => bmp.close?.() };
-    } catch {
-      // Fall through to Image element fallback
-    }
-  }
-
+  // 1. Standard HTMLImageElement + ObjectURL (most reliable for Android/iOS canvas drawImage)
   let objectUrl = '';
   try {
     const img = await new Promise((resolve, reject) => {
@@ -245,26 +260,48 @@ async function decodeImageForCanvas(file) {
       el.onerror = () => reject(new Error('ObjectURL decode failed'));
       el.src = objectUrl;
     });
-    return { source: img, width: img.naturalWidth || img.width, height: img.naturalHeight || img.height, cleanup: () => {} };
+    if (typeof img.decode === 'function') {
+      await img.decode().catch(() => {});
+    }
+    if ((img.naturalWidth || img.width) > 0) {
+      return { source: img, width: img.naturalWidth || img.width, height: img.naturalHeight || img.height, cleanup: () => {} };
+    }
   } catch {
     // Fall through to DataURL fallback
   } finally {
     if (objectUrl) URL.revokeObjectURL(objectUrl);
   }
 
-  const dataUrl = await new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error('FileReader failed'));
-    reader.readAsDataURL(file);
-  });
-  const img = await new Promise((resolve, reject) => {
-    const el = new Image();
-    el.onload = () => resolve(el);
-    el.onerror = () => reject(new Error('DataURL decode failed'));
-    el.src = dataUrl;
-  });
-  return { source: img, width: img.naturalWidth || img.width, height: img.naturalHeight || img.height, cleanup: () => {} };
+  // 2. DataURL fallback (handles picky Android WebViews / content:// URIs)
+  try {
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('FileReader failed'));
+      reader.readAsDataURL(file);
+    });
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('DataURL decode failed'));
+      el.src = dataUrl;
+    });
+    if (typeof img.decode === 'function') {
+      await img.decode().catch(() => {});
+    }
+    if ((img.naturalWidth || img.width) > 0) {
+      return { source: img, width: img.naturalWidth || img.width, height: img.naturalHeight || img.height, cleanup: () => {} };
+    }
+  } catch {
+    // Fall through to createImageBitmap fallback
+  }
+
+  // 3. createImageBitmap fallback
+  if (typeof createImageBitmap === 'function') {
+    const bmp = await createImageBitmap(file);
+    return { source: bmp, width: bmp.width, height: bmp.height, cleanup: () => bmp.close?.() };
+  }
+  throw new Error('Could not decode image');
 }
 
 /**
@@ -572,6 +609,8 @@ export async function openImageEditor(file) {
 
     // Show modal first so getBoundingClientRect() has real dimensions for crisp handle sizing!
     modal.classList.remove('hidden');
+    drawPreview();
+    updateToolbarUI();
     requestAnimationFrame(() => {
       drawPreview();
       updateToolbarUI();
