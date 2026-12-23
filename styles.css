@@ -138,17 +138,17 @@ button, input, select {
   position: sticky;
   top: 0;
   z-index: 30;
-  height: var(--topbar-h);
-  padding: 0 16px;
-  padding-top: env(safe-area-inset-top);
+  min-height: var(--topbar-h);
+  padding: calc(10px + env(safe-area-inset-top)) 16px 10px;
   background: color-mix(in srgb, var(--bg) 88%, transparent);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--border);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 10px 8px;
 }
 
 .topbar-brand {
@@ -156,6 +156,8 @@ button, input, select {
   align-items: center;
   gap: 10px;
   min-width: 0;
+  flex: 1 1 auto;
+  order: 1;
 }
 
 .topbar-title {
@@ -163,6 +165,8 @@ button, input, select {
   font-weight: 700;
   letter-spacing: -0.02em;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .topbar-sub {
@@ -172,15 +176,19 @@ button, input, select {
 }
 
 .topbar-controls {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  display: contents;
 }
+
+#privacyToggleBtn { order: 2; flex-shrink: 0; }
+#themeToggleBtn { order: 3; flex-shrink: 0; }
 
 /* Month Picker */
 .month-picker {
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  order: 4;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: 999px;
@@ -2666,7 +2674,22 @@ button, input, select {
   }
 
   .topbar {
+    height: var(--topbar-h);
+    flex-wrap: nowrap;
     padding: 0 28px;
+  }
+
+  .topbar-brand { flex: 0 1 auto; order: 0; }
+  .topbar-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  #privacyToggleBtn, #themeToggleBtn { order: 0; }
+  .month-picker {
+    display: inline-flex;
+    width: auto;
+    order: 0;
   }
 
   .topbar-brand .brand-logo,
