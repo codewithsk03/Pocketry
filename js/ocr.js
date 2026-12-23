@@ -468,21 +468,63 @@ function hasRupeeMiddleBar(canvas, bbox, textLen) {
 }
 
 /**
+ * Normalize Tesseract.js v5 output into flat { lines, words } with guaranteed `lineText` on every word.
+ * Supports both flat `data.lines`/`data.words` and nested `data.blocks[].paragraphs[].lines[].words[]`.
+ */
+function extractNormalizedLayout(data) {
+  const flatLines = [];
+  const flatWords = [];
+
+  if (Array.isArray(data?.lines) && data.lines.length > 0) {
+    for (const l of data.lines) {
+      const lText = String(l?.text || '').trim();
+      if (!lText) continue;
+      flatLines.push({ text: lText, bbox: l.bbox || null });
+      if (Array.isArray(l.words)) {
+        for (const w of l.words) {
+          flatWords.push({ ...w, lineText: lText });
+        }
+      }
+    }
+  } else if (Array.isArray(data?.blocks) && data.blocks.length > 0) {
+    for (const blk of data.blocks) {
+      for (const para of blk?.paragraphs || []) {
+        for (const l of para?.lines || []) {
+          const lText = String(l?.text || '').trim();
+          if (!lText) continue;
+          flatLines.push({ text: lText, bbox: l.bbox || null });
+          for (const w of l?.words || []) {
+            flatWords.push({ ...w, lineText: lText });
+          }
+        }
+      }
+    }
+  }
+
+  if (flatWords.length === 0 && Array.isArray(data?.words)) {
+    for (const w of data.words) {
+      flatWords.push({ ...w, lineText: String(w?.line?.text || '') });
+    }
+  }
+  return { lines: flatLines, words: flatWords };
+}
+
+/**
  * Build receipt body text while geometrically removing the OS status bar on tall phone screenshots.
  * Works across PhonePe, Google Pay, Paytm, super.money, BHIM, Amazon Pay, CRED, and bank apps.
  */
 function filterGeometricStatusBar(data, canvas) {
-  const lines = data?.lines;
-  if (!canvas || !Array.isArray(lines) || lines.length === 0) {
-    return { text: data?.text || '', words: data?.words || [] };
+  const { lines, words } = extractNormalizedLayout(data);
+  if (!canvas || lines.length === 0) {
+    return { text: data?.text || '', words };
   }
   const isTallPhoneShot = canvas.height / Math.max(1, canvas.width) >= 1.55;
   const topCutoff = isTallPhoneShot ? canvas.height * 0.055 : 0;
 
   const keptLines = lines.filter((l) => !topCutoff || !l.bbox || l.bbox.y1 >= topCutoff);
-  const text = keptLines.map((l) => String(l.text || '').trim()).filter(Boolean).join('\n');
-  const words = (data?.words || []).filter((w) => !topCutoff || !w.bbox || w.bbox.y1 >= topCutoff);
-  return { text: text || data?.text || '', words };
+  const text = keptLines.map((l) => l.text).filter(Boolean).join('\n');
+  const keptWords = words.filter((w) => !topCutoff || !w.bbox || w.bbox.y1 >= topCutoff);
+  return { text: text || data?.text || '', words: keptWords };
 }
 
 /**
@@ -508,7 +550,7 @@ export function extractHeroAmountFromWords(words, canvas, fullText = '') {
     if (!raw || /[%:/]/.test(raw)) continue;
 
     // Skip words sitting inside a non-payment line (cashback, balance, fee, ref, date, etc.)
-    const lineText = String(w.line?.text || '');
+    const lineText = String(w.lineText || w.line?.text || '');
     if (lineText && (NON_PAYMENT_AMOUNT_LINE_RE.test(lineText) || /\d{1,2}:\d{2}/.test(lineText) || /%/.test(lineText))) {
       continue;
     }
@@ -714,7 +756,7 @@ export async function scanPaymentScreenshot(file, categories = [], onProgress = 
   });
 
   try {
-    const result = await worker.recognize(prepared);
+    const result = await worker.recognize(prepared, {}, { text: true, blocks: true });
     const primaryClean = filterGeometricStatusBar(result?.data, canvas);
     let parsed = parsePaymentReceiptText(primaryClean.text, categories);
     let bestHero = extractHeroAmountFromWords(primaryClean.words, canvas, primaryClean.text);
@@ -729,7 +771,7 @@ export async function scanPaymentScreenshot(file, categories = [], onProgress = 
       onProgress({ label: 'Double-checking amount, merchant & time…', pct: 82 });
       try {
         await worker.setParameters({ tessedit_pageseg_mode: '11' });
-        const retryResult = await worker.recognize(prepared);
+        const retryResult = await worker.recognize(prepared, {}, { text: true, blocks: true });
         const retryClean = filterGeometricStatusBar(retryResult?.data, canvas);
         const retryParsed = parsePaymentReceiptText(retryClean.text, categories);
         const retryHero = extractHeroAmountFromWords(retryClean.words, canvas, retryClean.text);
