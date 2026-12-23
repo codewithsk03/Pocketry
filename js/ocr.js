@@ -279,12 +279,15 @@ function extractPlace(text) {
 function extractDate(text) {
   const nowYear = new Date().getFullYear();
 
-  // 1. DD MMM YYYY (e.g. 21 Dec 2026, 21 December, 2026)
-  const dmyText = /\b(\d{1,2})\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)[a-z]*[,\s]+(\d{4})?\b/i.exec(text);
+  // 1. DD MMM YYYY or DD MMM 'YY (e.g. 21 Dec 2026, 21 December, 2026, 04 Dec '26, 04 Dec 26)
+  const dmyText = /\b(\d{1,2})\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)[a-z]*[,\s']+(\d{4}|\d{2})?\b/i.exec(text);
   if (dmyText) {
     const day = Number(dmyText[1]);
     const month = MONTHS[dmyText[2].toLowerCase()];
-    const year = dmyText[3] ? Number(dmyText[3]) : nowYear;
+    let year = nowYear;
+    if (dmyText[3]) {
+      year = dmyText[3].length === 2 ? 2000 + Number(dmyText[3]) : Number(dmyText[3]);
+    }
     const candidate = sanitizeDate(`${year}-${pad2(month)}-${pad2(day)}`);
     if (candidate) return candidate;
   }
@@ -429,48 +432,144 @@ function extractRefNote(text) {
   return '';
 }
 
-function detectRupeeMisreadAsSeven(canvas, words) {
-  if (!canvas || !Array.isArray(words) || words.length === 0) return null;
+const NON_PAYMENT_AMOUNT_LINE_RE = /\b(cashback|earned|reward|rewards|saved|savings|discount|offer|offers|bonus|wallet\s*balance|available\s*balance|closing\s*balance|coins|supercoins|points|fee|convenience|gst|tax|kb\/s|mb\/s|utr|rrn|ref|reference|txn|transaction|order\s*id|invoice|ifsc|account|a\/c|phone|mobile|emi)\b/i;
+const CURRENCY_TOKEN_RE = /^(?:₹|rs\.?|inr|¥|£|€)$/i;
+
+function hasRupeeMiddleBar(canvas, bbox, textLen) {
+  if (!canvas || !bbox || !textLen || bbox.x1 <= bbox.x0 || bbox.y1 <= bbox.y0) return false;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) return null;
+  if (!ctx) return false;
+  const boxW = Math.round(bbox.x1 - bbox.x0);
+  const boxH = Math.round(bbox.y1 - bbox.y0);
+  if (boxH < 20 || boxW < 24) return false;
 
-  for (const w of words) {
-    const raw = String(w?.text || '').trim();
-    if (!/^7(\d{2,4}(?:\.\d{1,2})?)$/.test(raw) || raw.includes(',')) continue;
-    const b = w.bbox;
-    if (!b || b.x1 <= b.x0 || b.y1 <= b.y0) continue;
-    const boxW = Math.round(b.x1 - b.x0);
-    const boxH = Math.round(b.y1 - b.y0);
-    if (boxH < 18 || boxW < 24) continue;
+  // Inspect the leftmost glyph slice where a misread '₹' symbol sits
+  const glyphW = Math.max(10, Math.round((boxW / textLen) * 1.15));
+  const sx = Math.max(0, Math.floor(bbox.x0));
+  const sy = Math.max(0, Math.floor(bbox.y0));
+  const sw = Math.min(canvas.width - sx, glyphW);
+  const sh = Math.min(canvas.height - sy, boxH);
+  if (sw < 8 || sh < 16) return false;
 
-    // Inspect the leftmost character slice where the misread '₹' glyph lives
-    const glyphW = Math.max(10, Math.round(boxW / raw.length * 1.15));
-    const sx = Math.max(0, Math.floor(b.x0));
-    const sy = Math.max(0, Math.floor(b.y0));
-    const sw = Math.min(canvas.width - sx, glyphW);
-    const sh = Math.min(canvas.height - sy, boxH);
-    if (sw < 8 || sh < 16) continue;
-
-    const data = ctx.getImageData(sx, sy, sw, sh).data;
-    // A '₹' glyph has a horizontal MIDDLE bar across 28%–58% height; a digit '7' only has a thin diagonal stroke
-    const yStart = Math.floor(sh * 0.28);
-    const yEnd = Math.floor(sh * 0.58);
-    let maxRowDark = 0;
-    for (let y = yStart; y < yEnd; y++) {
-      let dark = 0;
-      for (let x = 0; x < sw; x++) {
-        const idx = (y * sw + x) * 4;
-        if (data[idx] < 150) dark++;
-      }
-      const ratio = dark / sw;
-      if (ratio > maxRowDark) maxRowDark = ratio;
+  const data = ctx.getImageData(sx, sy, sw, sh).data;
+  // A '₹' glyph has a full horizontal bar in 28%–58% height; a digit '7' only has a thin diagonal stroke
+  const yStart = Math.floor(sh * 0.28);
+  const yEnd = Math.floor(sh * 0.58);
+  let maxRowDark = 0;
+  for (let y = yStart; y < yEnd; y++) {
+    let dark = 0;
+    for (let x = 0; x < sw; x++) {
+      if (data[(y * sw + x) * 4] < 150) dark++;
     }
-    if (maxRowDark >= 0.48) {
-      const stripped = parseNumberToken(raw.slice(1));
-      if (stripped !== null) return stripped;
+    const ratio = dark / sw;
+    if (ratio > maxRowDark) maxRowDark = ratio;
+  }
+  return maxRowDark >= 0.48;
+}
+
+/**
+ * Build receipt body text while geometrically removing the OS status bar on tall phone screenshots.
+ * Works across PhonePe, Google Pay, Paytm, super.money, BHIM, Amazon Pay, CRED, and bank apps.
+ */
+function filterGeometricStatusBar(data, canvas) {
+  const lines = data?.lines;
+  if (!canvas || !Array.isArray(lines) || lines.length === 0) {
+    return { text: data?.text || '', words: data?.words || [] };
+  }
+  const isTallPhoneShot = canvas.height / Math.max(1, canvas.width) >= 1.55;
+  const topCutoff = isTallPhoneShot ? canvas.height * 0.055 : 0;
+
+  const keptLines = lines.filter((l) => !topCutoff || !l.bbox || l.bbox.y1 >= topCutoff);
+  const text = keptLines.map((l) => String(l.text || '').trim()).filter(Boolean).join('\n');
+  const words = (data?.words || []).filter((w) => !topCutoff || !w.bbox || w.bbox.y1 >= topCutoff);
+  return { text: text || data?.text || '', words };
+}
+
+/**
+ * Universal multi-app hero amount selector weighted by visual font height, currency marker, and position.
+ * On every UPI app (PhonePe, GPay, Paytm, super.money, BHIM, CRED, etc.) the paid total is the
+ * largest-font numeric token in the upper card — never a tiny cashback, fee, speed, or ref number.
+ */
+export function extractHeroAmountFromWords(words, canvas, fullText = '') {
+  if (!Array.isArray(words) || words.length === 0) return null;
+  const imgH = canvas?.height || 0;
+  const imgW = canvas?.width || 0;
+  const isTallPhoneShot = imgH > 0 && imgW > 0 && imgH / imgW >= 1.55;
+  const topCutoff = isTallPhoneShot ? imgH * 0.055 : 0;
+
+  let best = null;
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    const b = w?.bbox;
+    if (!b || b.y1 <= b.y0 || b.x1 <= b.x0) continue;
+    if (topCutoff && b.y1 < topCutoff) continue;
+
+    const raw = String(w.text || '').trim();
+    if (!raw || /[%:/]/.test(raw)) continue;
+
+    // Skip words sitting inside a non-payment line (cashback, balance, fee, ref, date, etc.)
+    const lineText = String(w.line?.text || '');
+    if (lineText && (NON_PAYMENT_AMOUNT_LINE_RE.test(lineText) || /\d{1,2}:\d{2}/.test(lineText) || /%/.test(lineText))) {
+      continue;
+    }
+
+    const prevRaw = i > 0 ? String(words[i - 1]?.text || '').trim() : '';
+    const sameRowPrev = i > 0 && words[i - 1]?.bbox && Math.abs(words[i - 1].bbox.y0 - b.y0) < (b.y1 - b.y0) * 0.65;
+    const prevIsCurrency = sameRowPrev && CURRENCY_TOKEN_RE.test(prevRaw);
+
+    const gluedMatch = /^(?:₹|rs\.?|inr|¥|£|€)?\s*([\d,]+(?:\.\d{1,2})?)$/i.exec(raw);
+    const misreadPrefixMatch = /^[FfRrTtZz=•·—–\-]\s*([\d,]+(?:\.\d{1,2})?)$/.exec(raw);
+    const match = gluedMatch || misreadPrefixMatch;
+    if (!match) continue;
+
+    const hasExplicitCurrency = /^(?:₹|rs\.?|inr|¥|£|€)/i.test(raw) || prevIsCurrency;
+    let numStr = match[1];
+    // Reject bare 1-digit numbers unless marked with currency symbol
+    if (!hasExplicitCurrency && !numStr.includes('.') && !numStr.includes(',') && numStr.replace(/\D/g, '').length < 2) {
+      continue;
+    }
+    // Reject likely phone/UTR long integers (8+ digits without decimal)
+    if (!numStr.includes('.') && numStr.replace(/,/g, '').length >= 8) continue;
+
+    const rawVal = parseNumberToken(numStr);
+    if (rawVal === null) continue;
+    // Skip bare year tokens (1990..2040) unless formatted or currency-prefixed
+    if (!hasExplicitCurrency && !numStr.includes('.') && !numStr.includes(',') && rawVal >= 1990 && rawVal <= 2040) {
+      continue;
+    }
+
+    const height = b.y1 - b.y0;
+    const inUpperCard = imgH > 0 ? b.y0 < imgH * 0.62 : true;
+    // Weight strongly by visual font size so giant hero totals beat small cashback/decimal numbers every time
+    const score = height * (hasExplicitCurrency ? 1.55 : 1) * (inUpperCard ? 1.25 : 0.85);
+
+    if (!best || score > best.score) {
+      best = {
+        raw,
+        numStr,
+        hasExplicitCurrency,
+        bbox: b,
+        height,
+        score,
+        amount: rawVal,
+      };
     }
   }
-  return null;
+
+  if (!best) return null;
+
+  // Apply ₹-misread-as-7 fix strictly on the WINNING hero word (never blindly on tiny words elsewhere!)
+  if (!best.hasExplicitCurrency && !best.numStr.includes(',') && /^7\d{2,4}(?:\.\d{1,2})?$/.test(best.numStr)) {
+    const pixelConfirmed = hasRupeeMiddleBar(canvas, best.bbox, best.raw.length);
+    const textNormalized = normalizeMisreadRupeeToken(best.numStr, fullText);
+    const targetStr = pixelConfirmed ? best.numStr.slice(1) : textNormalized;
+    const fixedVal = parseNumberToken(targetStr);
+    if (fixedVal !== null) {
+      best.amount = fixedVal;
+    }
+  }
+
+  return best;
 }
 
 async function preprocessImageForOcr(file) {
@@ -521,8 +620,8 @@ async function preprocessImageForOcr(file) {
     for (let i = 0; i < d.length; i += 4) {
       let lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
       if (isDark) lum = 255 - lum;
-      // Stronger mid-light contrast boost so small grey receipt timestamps pop cleanly for OCR
-      lum = Math.max(0, Math.min(255, Math.round((lum - 165) * 1.48 + 165)));
+      // Balanced contrast stretch works cleanly across light-mode & dark-mode screenshots from any UPI app
+      lum = Math.max(0, Math.min(255, Math.round((lum - 148) * 1.38 + 148)));
       d[i] = lum;
       d[i + 1] = lum;
       d[i + 2] = lum;
@@ -616,12 +715,11 @@ export async function scanPaymentScreenshot(file, categories = [], onProgress = 
 
   try {
     const result = await worker.recognize(prepared);
-    const primaryText = result?.data?.text || '';
-    let parsed = parsePaymentReceiptText(primaryText, categories);
-    // Double-check leading '7' with pixel bar detection (catches bold ₹ misread as 7, e.g. ₹195 -> 7195)
-    const pixelFixed = detectRupeeMisreadAsSeven(canvas, result?.data?.words);
-    if (pixelFixed !== null) {
-      parsed.amount = pixelFixed;
+    const primaryClean = filterGeometricStatusBar(result?.data, canvas);
+    let parsed = parsePaymentReceiptText(primaryClean.text, categories);
+    let bestHero = extractHeroAmountFromWords(primaryClean.words, canvas, primaryClean.text);
+    if (bestHero && bestHero.amount !== null) {
+      parsed.amount = bestHero.amount;
     }
 
     // Retry with sparse-text layout mode when hero bold amount, merchant, or payment time was missed
@@ -632,13 +730,14 @@ export async function scanPaymentScreenshot(file, categories = [], onProgress = 
       try {
         await worker.setParameters({ tessedit_pageseg_mode: '11' });
         const retryResult = await worker.recognize(prepared);
-        const retryText = retryResult?.data?.text || '';
-        const retryParsed = parsePaymentReceiptText(retryText, categories);
-        const retryPixelFixed = detectRupeeMisreadAsSeven(canvas, retryResult?.data?.words);
-        if (retryPixelFixed !== null) {
-          retryParsed.amount = retryPixelFixed;
-        }
-        if (parsed.amount === null && retryParsed.amount !== null) {
+        const retryClean = filterGeometricStatusBar(retryResult?.data, canvas);
+        const retryParsed = parsePaymentReceiptText(retryClean.text, categories);
+        const retryHero = extractHeroAmountFromWords(retryClean.words, canvas, retryClean.text);
+
+        if (retryHero && retryHero.amount !== null && (!bestHero || retryHero.score > bestHero.score * 1.15)) {
+          bestHero = retryHero;
+          parsed.amount = retryHero.amount;
+        } else if (parsed.amount === null && retryParsed.amount !== null) {
           parsed.amount = retryParsed.amount;
         }
         if (!parsed.place && retryParsed.place) {
