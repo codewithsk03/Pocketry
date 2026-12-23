@@ -878,6 +878,13 @@ button, input, select {
   max-width: 180px;
 }
 
+.exp-time {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
 .exp-amount {
   font-weight: 760;
   font-size: 0.98rem;
@@ -2361,6 +2368,7 @@ button, input, select {
 .form-group input[type="email"],
 .form-group input[type="tel"],
 .form-group input[type="date"],
+.form-group input[type="time"],
 .form-group input[type="number"],
 .form-group select {
   width: 100%;
