@@ -1849,21 +1849,24 @@ function openOcrReviewModal(parsed, previewUrl, detectedFields) {
   amtEl.value = parsed.amount !== null ? parsed.amount : '';
   placeEl.value = parsed.place || '';
   dateEl.value = parsed.date || getTodayISO();
-  if (timeEl) timeEl.value = sanitizeTime(parsed.time) || getCurrentTime24();
+  if (timeEl) timeEl.value = sanitizeTime(parsed.time);
   payEl.value = parsed.payment || 'UPI';
   noteEl.value = '';
 
   amtEl.classList.toggle('field-missing', parsed.amount === null);
   placeEl.classList.toggle('field-missing', !parsed.place);
+  timeEl?.classList.toggle('field-missing', !parsed.time);
 
   const missing = [];
   if (parsed.amount === null) missing.push('Amount');
   if (!parsed.place) missing.push('Place');
+  if (!parsed.time) missing.push('Time');
 
   const headline = $('#ocrReviewHeadline');
   const summary = $('#ocrReviewSummary');
   if (missing.length > 0) {
-    if (headline) headline.textContent = `Please add missing: ${missing.join(' & ')}`;
+    const missingText = missing.length === 1 ? missing[0] : `${missing.slice(0, -1).join(', ')} & ${missing[missing.length - 1]}`;
+    if (headline) headline.textContent = `Please add missing: ${missingText}`;
     if (summary) summary.textContent = detectedFields.length
       ? `Fetched: ${detectedFields.join(', ')}. Edit anything below, then Confirm & Save.`
       : 'Could not read all details clearly — fill them in below before saving.';
@@ -1883,13 +1886,14 @@ function closeOcrReviewModal() {
   $('#ocrReviewModal')?.classList.add('hidden');
   $('#revAmount')?.classList.remove('field-missing');
   $('#revPlace')?.classList.remove('field-missing');
+  $('#revTime')?.classList.remove('field-missing');
 }
 
 function applyOcrReviewToMainForm() {
   if ($('#revAmount').value) $('#expAmount').value = $('#revAmount').value;
   if ($('#revPlace').value.trim()) $('#expPlace').value = $('#revPlace').value.trim();
   if ($('#revDate').value) $('#expDate').value = $('#revDate').value;
-  if ($('#revTime')?.value) $('#expTime').value = $('#revTime').value;
+  if ($('#expTime')) $('#expTime').value = sanitizeTime($('#revTime')?.value);
   if ($('#revPayment').value) $('#expPayment').value = $('#revPayment').value;
   if ($('#revCategory').value) renderCategoryPicker($('#revCategory').value);
   $('#expNote').value = $('#revNote').value.trim();
@@ -1903,7 +1907,7 @@ async function handleOcrReviewSubmit(e) {
   const place = sanitizeString($('#revPlace').value, 80);
   const category = sanitizeString($('#revCategory').value, 80) || 'other';
   const date = sanitizeDate($('#revDate').value);
-  const time = sanitizeTime($('#revTime')?.value) || getCurrentTime24();
+  const time = sanitizeTime($('#revTime')?.value);
   const payment = sanitizePayment($('#revPayment').value);
   const note = sanitizeString($('#revNote').value, 160);
 
@@ -1915,7 +1919,7 @@ async function handleOcrReviewSubmit(e) {
   }
 
   const ts = Date.now();
-  const createdAt = buildTimestampFromDateTime(date, time, ts);
+  const createdAt = time ? buildTimestampFromDateTime(date, time, ts) : ts;
   const exp = { id: uid(), amount, place, category, date, time, payment, note, createdAt, updatedAt: ts };
   state.expenses.push(exp);
   await saveExpense(exp);
@@ -1970,8 +1974,9 @@ async function handleReceiptScan(file) {
       $('#expDate').value = parsed.date;
       filled.push('Date');
     }
-    if (parsed.time && $('#expTime')) {
-      $('#expTime').value = sanitizeTime(parsed.time) || getCurrentTime24();
+    if ($('#expTime')) {
+      $('#expTime').value = sanitizeTime(parsed.time);
+      if (parsed.time) filled.push('Time');
     }
     if (parsed.payment) {
       $('#expPayment').value = parsed.payment;
