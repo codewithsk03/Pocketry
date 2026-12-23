@@ -3,6 +3,7 @@ const ALLOWED_EXT_RE = /\.(png|jpe?g|webp|heic|heif)$/i;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_CANVAS_DIM = 1800;
 const MAX_HISTORY = 12;
+const MIN_CROP_SIZE = 32;
 
 let editorState = null;
 
@@ -15,6 +16,17 @@ function createOffscreenCopy(source) {
   return c;
 }
 
+function makeDefaultCropRect(w, h) {
+  const mx = Math.round(w * 0.015);
+  const my = Math.round(h * 0.015);
+  return {
+    x: mx,
+    y: my,
+    w: Math.max(MIN_CROP_SIZE, w - mx * 2),
+    h: Math.max(MIN_CROP_SIZE, h - my * 2),
+  };
+}
+
 function getCanvasPoint(canvas, e) {
   const rect = canvas.getBoundingClientRect();
   const scaleX = canvas.width / Math.max(1, rect.width);
@@ -25,17 +37,67 @@ function getCanvasPoint(canvas, e) {
   };
 }
 
-function getNormalizedRect(a, b) {
-  const x = Math.min(a.x, b.x);
-  const y = Math.min(a.y, b.y);
-  const w = Math.abs(b.x - a.x);
-  const h = Math.abs(b.y - a.y);
+function getHitTolerance(canvas) {
+  const rect = canvas.getBoundingClientRect();
+  const pxScale = canvas.width / Math.max(1, rect.width);
+  // ~28 CSS px radius so corner/edge handles are effortless to grab with a thumb
+  return Math.max(20, 28 * pxScale);
+}
+
+function hitTestCrop(crop, pt, tol) {
+  if (!crop) return 'new';
+  const { x, y, w, h } = crop;
+  const nearL = Math.abs(pt.x - x) <= tol;
+  const nearR = Math.abs(pt.x - (x + w)) <= tol;
+  const nearT = Math.abs(pt.y - y) <= tol;
+  const nearB = Math.abs(pt.y - (y + h)) <= tol;
+  const inX = pt.x >= x - tol && pt.x <= x + w + tol;
+  const inY = pt.y >= y - tol && pt.y <= y + h + tol;
+
+  if (nearL && nearT) return 'nw';
+  if (nearR && nearT) return 'ne';
+  if (nearL && nearB) return 'sw';
+  if (nearR && nearB) return 'se';
+  if (nearT && inX) return 'n';
+  if (nearB && inX) return 's';
+  if (nearL && inY) return 'w';
+  if (nearR && inY) return 'e';
+  if (pt.x > x && pt.x < x + w && pt.y > y && pt.y < y + h) return 'move';
+  return 'new';
+}
+
+function cursorForHandle(handle) {
+  switch (handle) {
+    case 'nw':
+    case 'se':
+      return 'nwse-resize';
+    case 'ne':
+    case 'sw':
+      return 'nesw-resize';
+    case 'n':
+    case 's':
+      return 'ns-resize';
+    case 'w':
+    case 'e':
+      return 'ew-resize';
+    case 'move':
+      return 'move';
+    default:
+      return 'crosshair';
+  }
+}
+
+function clampRect(r, maxW, maxH) {
+  let x = Math.max(0, Math.min(maxW - MIN_CROP_SIZE, r.x));
+  let y = Math.max(0, Math.min(maxH - MIN_CROP_SIZE, r.y));
+  let w = Math.max(MIN_CROP_SIZE, Math.min(maxW - x, r.w));
+  let h = Math.max(MIN_CROP_SIZE, Math.min(maxH - y, r.h));
   return { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
 }
 
 function drawPreview() {
   if (!editorState) return;
-  const { displayCanvas, workingCanvas, cropRect } = editorState;
+  const { displayCanvas, workingCanvas, cropRect, mode } = editorState;
   if (displayCanvas.width !== workingCanvas.width || displayCanvas.height !== workingCanvas.height) {
     displayCanvas.width = workingCanvas.width;
     displayCanvas.height = workingCanvas.height;
@@ -44,37 +106,67 @@ function drawPreview() {
   ctx.clearRect(0, 0, displayCanvas.width, displayCanvas.height);
   ctx.drawImage(workingCanvas, 0, 0);
 
-  if (cropRect && cropRect.w >= 12 && cropRect.h >= 12) {
-    ctx.save();
-    ctx.fillStyle = 'rgba(20, 14, 10, 0.56)';
-    ctx.fillRect(0, 0, displayCanvas.width, cropRect.y);
-    ctx.fillRect(0, cropRect.y + cropRect.h, displayCanvas.width, displayCanvas.height - (cropRect.y + cropRect.h));
-    ctx.fillRect(0, cropRect.y, cropRect.x, cropRect.h);
-    ctx.fillRect(cropRect.x + cropRect.w, cropRect.y, displayCanvas.width - (cropRect.x + cropRect.w), cropRect.h);
+  if (mode === 'crop' && cropRect && cropRect.w >= 12 && cropRect.h >= 12) {
+    const { x, y, w, h } = cropRect;
+    const rect = displayCanvas.getBoundingClientRect();
+    const cssScale = displayCanvas.width / Math.max(1, rect.width || displayCanvas.width);
+    const strokeW = Math.max(2, Math.round(2.5 * cssScale));
+    const cornerLen = Math.max(18, Math.round(22 * cssScale));
+    const cornerW = Math.max(4, Math.round(5 * cssScale));
+    const edgeLen = Math.max(18, Math.round(24 * cssScale));
 
-    const strokeW = Math.max(2, Math.round(Math.min(displayCanvas.width, displayCanvas.height) * 0.005));
+    ctx.save();
+    // Dim outside area
+    ctx.fillStyle = 'rgba(20, 14, 10, 0.58)';
+    ctx.fillRect(0, 0, displayCanvas.width, y);
+    ctx.fillRect(0, y + h, displayCanvas.width, displayCanvas.height - (y + h));
+    ctx.fillRect(0, y, x, h);
+    ctx.fillRect(x + w, y, displayCanvas.width - (x + w), h);
+
+    // Subtle rule-of-thirds grid
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+    ctx.lineWidth = Math.max(1, Math.round(cssScale));
+    ctx.beginPath();
+    ctx.moveTo(x + w / 3, y); ctx.lineTo(x + w / 3, y + h);
+    ctx.moveTo(x + (2 * w) / 3, y); ctx.lineTo(x + (2 * w) / 3, y + h);
+    ctx.moveTo(x, y + h / 3); ctx.lineTo(x + w, y + h / 3);
+    ctx.moveTo(x, y + (2 * h) / 3); ctx.lineTo(x + w, y + (2 * h) / 3);
+    ctx.stroke();
+
+    // Gold border
     ctx.strokeStyle = '#d4af63';
     ctx.lineWidth = strokeW;
-    ctx.strokeRect(cropRect.x + strokeW / 2, cropRect.y + strokeW / 2, cropRect.w - strokeW, cropRect.h - strokeW);
+    ctx.strokeRect(x + strokeW / 2, y + strokeW / 2, w - strokeW, h - strokeW);
 
-    // Subtle corner handles
-    const corner = Math.max(14, strokeW * 5);
+    // Crisp white L-shaped corner handles + edge bars
     ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = Math.max(3, strokeW * 1.3);
-    const { x, y, w, h } = cropRect;
+    ctx.lineWidth = cornerW;
+    ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(x, y + corner); ctx.lineTo(x, y); ctx.lineTo(x + corner, y);
-    ctx.moveTo(x + w - corner, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y + corner);
-    ctx.moveTo(x, y + h - corner); ctx.lineTo(x, y + h); ctx.lineTo(x + corner, y + h);
-    ctx.moveTo(x + w - corner, y + h); ctx.lineTo(x + w, y + h); ctx.lineTo(x + w, y + h - corner);
+    const cl = Math.min(cornerLen, w * 0.3, h * 0.3);
+    ctx.moveTo(x, y + cl); ctx.lineTo(x, y); ctx.lineTo(x + cl, y);
+    ctx.moveTo(x + w - cl, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y + cl);
+    ctx.moveTo(x, y + h - cl); ctx.lineTo(x, y + h); ctx.lineTo(x + cl, y + h);
+    ctx.moveTo(x + w - cl, y + h); ctx.lineTo(x + w, y + h); ctx.lineTo(x + w, y + h - cl);
+    // Mid-edge grab bars
+    const el = Math.min(edgeLen, w * 0.25, h * 0.25);
+    ctx.moveTo(x + w / 2 - el / 2, y); ctx.lineTo(x + w / 2 + el / 2, y);
+    ctx.moveTo(x + w / 2 - el / 2, y + h); ctx.lineTo(x + w / 2 + el / 2, y + h);
+    ctx.moveTo(x, y + h / 2 - el / 2); ctx.lineTo(x, y + h / 2 + el / 2);
+    ctx.moveTo(x + w, y + h / 2 - el / 2); ctx.lineTo(x + w, y + h / 2 + el / 2);
     ctx.stroke();
     ctx.restore();
   }
 }
 
+function isCropSmallerThanCanvas(crop, canvas) {
+  if (!crop || !canvas) return false;
+  return crop.w < canvas.width - 4 || crop.h < canvas.height - 4;
+}
+
 function updateToolbarUI() {
   if (!editorState) return;
-  const { mode, brushSize, history, cropRect, els } = editorState;
+  const { mode, brushSize, history, cropRect, workingCanvas, els } = editorState;
   els.cropToolBtn?.classList.toggle('active', mode === 'crop');
   els.paintToolBtn?.classList.toggle('active', mode === 'paint');
   els.brushRow?.classList.toggle('hidden', mode !== 'paint');
@@ -83,15 +175,13 @@ function updateToolbarUI() {
   });
   if (els.undoBtn) els.undoBtn.disabled = history.length === 0;
   if (els.applyCropBtn) {
-    const canCrop = Boolean(cropRect && cropRect.w >= 20 && cropRect.h >= 20);
+    const canCrop = mode === 'crop' && editorState.cropTouched && isCropSmallerThanCanvas(cropRect, workingCanvas);
     els.applyCropBtn.classList.toggle('hidden', !canCrop);
   }
   if (els.hint) {
     els.hint.textContent =
       mode === 'crop'
-        ? (cropRect && cropRect.w >= 20 && cropRect.h >= 20
-          ? 'Tap Apply Crop or Done & Scan to keep only the selected box.'
-          : 'Drag on the image to crop just the payment details.')
+        ? 'Drag corners or edges to resize crop box, or drag inside to move it.'
         : 'Paint over sensitive details (UPI ID, phone, account no., balance) to hide them.';
   }
 }
@@ -107,7 +197,9 @@ function pushHistory() {
 function applyCropRect() {
   if (!editorState || !editorState.cropRect) return false;
   const { x, y, w, h } = editorState.cropRect;
-  if (w < 20 || h < 20) return false;
+  if (w < MIN_CROP_SIZE || h < MIN_CROP_SIZE) return false;
+  if (!isCropSmallerThanCanvas(editorState.cropRect, editorState.workingCanvas)) return false;
+
   pushHistory();
   const cropped = document.createElement('canvas');
   cropped.width = w;
@@ -115,7 +207,8 @@ function applyCropRect() {
   const ctx = cropped.getContext('2d');
   ctx.drawImage(editorState.workingCanvas, x, y, w, h, 0, 0, w, h);
   editorState.workingCanvas = cropped;
-  editorState.cropRect = null;
+  editorState.cropRect = makeDefaultCropRect(cropped.width, cropped.height);
+  editorState.cropTouched = false;
   drawPreview();
   updateToolbarUI();
   return true;
@@ -134,7 +227,6 @@ function cleanup(resultFile) {
 }
 
 async function decodeImageForCanvas(file) {
-  // 1. Modern fast path (most reliable on Android Chrome & PWAs)
   if (typeof createImageBitmap === 'function') {
     try {
       const bmp = await createImageBitmap(file);
@@ -144,7 +236,6 @@ async function decodeImageForCanvas(file) {
     }
   }
 
-  // 2. ObjectURL fallback
   let objectUrl = '';
   try {
     const img = await new Promise((resolve, reject) => {
@@ -161,7 +252,6 @@ async function decodeImageForCanvas(file) {
     if (objectUrl) URL.revokeObjectURL(objectUrl);
   }
 
-  // 3. DataURL fallback (handles picky mobile WebViews)
   const dataUrl = await new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result || ''));
@@ -178,7 +268,7 @@ async function decodeImageForCanvas(file) {
 }
 
 /**
- * Open the on-device screenshot editor (Crop & Paint/Hide sensitive info).
+ * Open the on-device screenshot editor (Crop with draggable handles & Paint/Hide sensitive info).
  * Resolves with:
  *   - edited File (PNG) when user taps "Done & Scan"
  *   - original File when user taps "Skip"
@@ -188,7 +278,7 @@ export async function openImageEditor(file) {
   if (!file) return null;
   const mimeOk = file.type && ALLOWED_IMAGE_TYPES.has(file.type.toLowerCase());
   const extOk = ALLOWED_EXT_RE.test(file.name || '');
-  if (!mimeOk && !extOk) return file; // Let handleReceiptScan show its standard validation message
+  if (!mimeOk && !extOk) return file;
   if (file.size > MAX_IMAGE_BYTES) return file;
 
   const modal = document.getElementById('imgEditorModal');
@@ -219,7 +309,6 @@ export async function openImageEditor(file) {
   origCtx.drawImage(decoded.source, 0, 0, origCanvas.width, origCanvas.height);
   decoded.cleanup();
 
-  // If another editor session was open, cancel it cleanly
   if (editorState) cleanup(null);
 
   const els = {
@@ -240,7 +329,9 @@ export async function openImageEditor(file) {
 
   return new Promise((resolve) => {
     let dragging = false;
+    let activeHandle = null;
     let startPt = null;
+    let startRect = null;
     let lastPt = null;
 
     const getScaledBrushWidth = () => {
@@ -274,15 +365,31 @@ export async function openImageEditor(file) {
         drawPreview();
         updateToolbarUI();
       } else {
-        editorState.cropRect = { x: Math.round(pt.x), y: Math.round(pt.y), w: 0, h: 0 };
+        const tol = getHitTolerance(displayCanvas);
+        activeHandle = hitTestCrop(editorState.cropRect, pt, tol);
+        startRect = editorState.cropRect ? { ...editorState.cropRect } : null;
+        if (activeHandle === 'new') {
+          editorState.cropRect = { x: Math.round(pt.x), y: Math.round(pt.y), w: 0, h: 0 };
+        }
         drawPreview();
       }
     };
 
     const onPointerMove = (e) => {
-      if (!dragging || !editorState) return;
-      e.preventDefault();
+      if (!editorState) return;
       const pt = getCanvasPoint(displayCanvas, e);
+
+      if (!dragging) {
+        if (editorState.mode === 'crop') {
+          const hover = hitTestCrop(editorState.cropRect, pt, getHitTolerance(displayCanvas));
+          displayCanvas.style.cursor = cursorForHandle(hover);
+        } else {
+          displayCanvas.style.cursor = 'crosshair';
+        }
+        return;
+      }
+
+      e.preventDefault();
       if (editorState.mode === 'paint') {
         const ctx = editorState.workingCanvas.getContext('2d');
         ctx.save();
@@ -297,11 +404,51 @@ export async function openImageEditor(file) {
         ctx.restore();
         lastPt = pt;
         drawPreview();
-      } else {
-        editorState.cropRect = getNormalizedRect(startPt, pt);
-        drawPreview();
-        updateToolbarUI();
+        return;
       }
+
+      const maxW = editorState.workingCanvas.width;
+      const maxH = editorState.workingCanvas.height;
+      const dx = pt.x - startPt.x;
+      const dy = pt.y - startPt.y;
+
+      if (activeHandle === 'new') {
+        const nx = Math.min(startPt.x, pt.x);
+        const ny = Math.min(startPt.y, pt.y);
+        const nw = Math.abs(pt.x - startPt.x);
+        const nh = Math.abs(pt.y - startPt.y);
+        editorState.cropTouched = true;
+        editorState.cropRect = {
+          x: Math.round(nx),
+          y: Math.round(ny),
+          w: Math.round(nw),
+          h: Math.round(nh),
+        };
+      } else if (activeHandle === 'move' && startRect) {
+        editorState.cropTouched = true;
+        editorState.cropRect = clampRect({ x: startRect.x + dx, y: startRect.y + dy, w: startRect.w, h: startRect.h }, maxW, maxH);
+      } else if (startRect) {
+        editorState.cropTouched = true;
+        let left = startRect.x;
+        let top = startRect.y;
+        let right = startRect.x + startRect.w;
+        let bottom = startRect.y + startRect.h;
+
+        if (activeHandle.includes('w')) left = Math.max(0, Math.min(right - MIN_CROP_SIZE, startRect.x + dx));
+        if (activeHandle.includes('e')) right = Math.min(maxW, Math.max(left + MIN_CROP_SIZE, startRect.x + startRect.w + dx));
+        if (activeHandle.includes('n')) top = Math.max(0, Math.min(bottom - MIN_CROP_SIZE, startRect.y + dy));
+        if (activeHandle.includes('s')) bottom = Math.min(maxH, Math.max(top + MIN_CROP_SIZE, startRect.y + startRect.h + dy));
+
+        editorState.cropRect = {
+          x: Math.round(left),
+          y: Math.round(top),
+          w: Math.round(right - left),
+          h: Math.round(bottom - top),
+        };
+      }
+
+      drawPreview();
+      updateToolbarUI();
     };
 
     const onPointerUp = (e) => {
@@ -314,10 +461,15 @@ export async function openImageEditor(file) {
       } catch {
         // Ignore
       }
-      if (editorState.mode === 'crop' && editorState.cropRect && (editorState.cropRect.w < 20 || editorState.cropRect.h < 20)) {
-        editorState.cropRect = null;
-        drawPreview();
+      if (editorState.mode === 'crop' && editorState.cropRect) {
+        if (editorState.cropRect.w < MIN_CROP_SIZE || editorState.cropRect.h < MIN_CROP_SIZE) {
+          // Restore previous crop box if user only accidentally tapped
+          editorState.cropRect = startRect || makeDefaultCropRect(editorState.workingCanvas.width, editorState.workingCanvas.height);
+        }
       }
+      activeHandle = null;
+      startRect = null;
+      drawPreview();
       updateToolbarUI();
     };
 
@@ -328,7 +480,8 @@ export async function openImageEditor(file) {
       history: [],
       mode: 'crop',
       brushSize: 28,
-      cropRect: null,
+      cropRect: makeDefaultCropRect(origCanvas.width, origCanvas.height),
+      cropTouched: false,
       els,
       resolve,
       onPointerDown,
@@ -341,11 +494,14 @@ export async function openImageEditor(file) {
     displayCanvas.addEventListener('pointerup', onPointerUp);
     displayCanvas.addEventListener('pointercancel', onPointerUp);
 
-    // Wire toolbar controls (overwrite onclick so repeated opens never stack listeners)
     if (els.cropToolBtn) {
       els.cropToolBtn.onclick = () => {
         if (!editorState) return;
         editorState.mode = 'crop';
+        if (!editorState.cropRect) {
+          editorState.cropRect = makeDefaultCropRect(editorState.workingCanvas.width, editorState.workingCanvas.height);
+        }
+        drawPreview();
         updateToolbarUI();
       };
     }
@@ -353,7 +509,6 @@ export async function openImageEditor(file) {
       els.paintToolBtn.onclick = () => {
         if (!editorState) return;
         editorState.mode = 'paint';
-        editorState.cropRect = null;
         drawPreview();
         updateToolbarUI();
       };
@@ -369,7 +524,7 @@ export async function openImageEditor(file) {
       els.undoBtn.onclick = () => {
         if (!editorState || editorState.history.length === 0) return;
         editorState.workingCanvas = editorState.history.pop();
-        editorState.cropRect = null;
+        editorState.cropRect = makeDefaultCropRect(editorState.workingCanvas.width, editorState.workingCanvas.height);
         drawPreview();
         updateToolbarUI();
       };
@@ -379,7 +534,7 @@ export async function openImageEditor(file) {
         if (!editorState) return;
         editorState.workingCanvas = createOffscreenCopy(editorState.originalCanvas);
         editorState.history = [];
-        editorState.cropRect = null;
+        editorState.cropRect = makeDefaultCropRect(editorState.workingCanvas.width, editorState.workingCanvas.height);
         drawPreview();
         updateToolbarUI();
       };
@@ -398,8 +553,7 @@ export async function openImageEditor(file) {
     if (els.doneBtn) {
       els.doneBtn.onclick = () => {
         if (!editorState) return;
-        // Auto-apply any pending crop box before exporting
-        if (editorState.cropRect && editorState.cropRect.w >= 20 && editorState.cropRect.h >= 20) {
+        if (editorState.mode === 'crop' && editorState.cropTouched && isCropSmallerThanCanvas(editorState.cropRect, editorState.workingCanvas)) {
           applyCropRect();
         }
         const exportCanvas = editorState.workingCanvas;
@@ -416,9 +570,12 @@ export async function openImageEditor(file) {
       };
     }
 
-    drawPreview();
-    updateToolbarUI();
+    // Show modal first so getBoundingClientRect() has real dimensions for crisp handle sizing!
     modal.classList.remove('hidden');
+    requestAnimationFrame(() => {
+      drawPreview();
+      updateToolbarUI();
+    });
   });
 }
 
