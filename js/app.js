@@ -1,4 +1,5 @@
 import {
+  buildTimestampFromDateTime,
   CURRENCIES,
   DEFAULT_CATEGORIES,
   downloadTextFile,
@@ -8,7 +9,10 @@ import {
   formatDateHeading,
   formatMoney,
   formatMonthLabel,
+  getCurrentTime24,
   getDaysInMonth,
+  getExpenseDisplayTime,
+  getExpenseTime24,
   getMonthKey,
   getTodayISO,
   MAX_IMPORT_BYTES,
@@ -24,6 +28,7 @@ import {
   sanitizePayment,
   sanitizeSettings,
   sanitizeString,
+  sanitizeTime,
   uid,
 } from './state.js';
 import {
@@ -622,6 +627,7 @@ function renderExpenseItem(e) {
   const cat = getCategory(e.category);
   const col = sanitizeColor(cat.color);
   const bgTint = `${col}1a`;
+  const timeLabel = getExpenseDisplayTime(e);
   return `
     <button type="button" class="expense-item" data-edit-id="${escapeHtml(e.id)}">
       <div class="cat-avatar" style="background:${escapeHtml(bgTint)}">${escapeHtml(cat.emoji)}</div>
@@ -630,6 +636,7 @@ function renderExpenseItem(e) {
         <div class="exp-sub">
           <span class="pill-tag" style="color:${escapeHtml(col)};background:${escapeHtml(bgTint)}">${escapeHtml(cat.name)}</span>
           <span class="pill-tag">${escapeHtml(e.payment || 'UPI')}</span>
+          ${timeLabel ? `<span class="exp-time">${escapeHtml(timeLabel)}</span>` : ''}
           ${e.note ? `<span class="exp-note-inline">${escapeHtml(e.note)}</span>` : ''}
         </div>
       </div>
@@ -958,7 +965,7 @@ function getFilteredHistory() {
   } else if (sort === 'lowest') {
     list = [...list].sort((a, b) => Number(a.amount) - Number(b.amount));
   } else {
-    list = [...list].sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0));
+    list = [...list].sort((a, b) => b.date.localeCompare(a.date) || (getExpenseTime24(b) || '').localeCompare(getExpenseTime24(a) || '') || (b.createdAt || 0) - (a.createdAt || 0));
   }
   return list;
 }
@@ -1835,12 +1842,14 @@ function openOcrReviewModal(parsed, previewUrl, detectedFields) {
   const amtEl = $('#revAmount');
   const placeEl = $('#revPlace');
   const dateEl = $('#revDate');
+  const timeEl = $('#revTime');
   const payEl = $('#revPayment');
   const noteEl = $('#revNote');
 
   amtEl.value = parsed.amount !== null ? parsed.amount : '';
   placeEl.value = parsed.place || '';
   dateEl.value = parsed.date || getTodayISO();
+  if (timeEl) timeEl.value = sanitizeTime(parsed.time) || getCurrentTime24();
   payEl.value = parsed.payment || 'UPI';
   noteEl.value = '';
 
@@ -1880,6 +1889,7 @@ function applyOcrReviewToMainForm() {
   if ($('#revAmount').value) $('#expAmount').value = $('#revAmount').value;
   if ($('#revPlace').value.trim()) $('#expPlace').value = $('#revPlace').value.trim();
   if ($('#revDate').value) $('#expDate').value = $('#revDate').value;
+  if ($('#revTime')?.value) $('#expTime').value = $('#revTime').value;
   if ($('#revPayment').value) $('#expPayment').value = $('#revPayment').value;
   if ($('#revCategory').value) renderCategoryPicker($('#revCategory').value);
   $('#expNote').value = $('#revNote').value.trim();
@@ -1893,6 +1903,7 @@ async function handleOcrReviewSubmit(e) {
   const place = sanitizeString($('#revPlace').value, 80);
   const category = sanitizeString($('#revCategory').value, 80) || 'other';
   const date = sanitizeDate($('#revDate').value);
+  const time = sanitizeTime($('#revTime')?.value) || getCurrentTime24();
   const payment = sanitizePayment($('#revPayment').value);
   const note = sanitizeString($('#revNote').value, 160);
 
@@ -1904,7 +1915,8 @@ async function handleOcrReviewSubmit(e) {
   }
 
   const ts = Date.now();
-  const exp = { id: uid(), amount, place, category, date, payment, note, createdAt: ts, updatedAt: ts };
+  const createdAt = buildTimestampFromDateTime(date, time, ts);
+  const exp = { id: uid(), amount, place, category, date, time, payment, note, createdAt, updatedAt: ts };
   state.expenses.push(exp);
   await saveExpense(exp);
   mirrorToFallback(state);
@@ -1958,6 +1970,9 @@ async function handleReceiptScan(file) {
       $('#expDate').value = parsed.date;
       filled.push('Date');
     }
+    if (parsed.time && $('#expTime')) {
+      $('#expTime').value = sanitizeTime(parsed.time) || getCurrentTime24();
+    }
     if (parsed.payment) {
       $('#expPayment').value = parsed.payment;
     }
@@ -2004,6 +2019,7 @@ function openExpenseModal(editId = null) {
     $('#expAmount').value = exp.amount;
     $('#expPlace').value = exp.place;
     $('#expDate').value = exp.date;
+    if ($('#expTime')) $('#expTime').value = getExpenseTime24(exp) || getCurrentTime24();
     $('#expPayment').value = exp.payment || 'UPI';
     $('#expNote').value = exp.note || '';
     $('#deleteExpenseBtn').classList.remove('hidden');
@@ -2015,6 +2031,7 @@ function openExpenseModal(editId = null) {
     const liveNow = getNow();
     const isCurrentMonth = state.year === liveNow.getFullYear() && state.month === liveNow.getMonth();
     $('#expDate').value = isCurrentMonth ? getTodayISO() : `${state.year}-${pad2(state.month + 1)}-01`;
+    if ($('#expTime')) $('#expTime').value = getCurrentTime24();
     $('#expPayment').value = 'UPI';
     $('#deleteExpenseBtn').classList.add('hidden');
     renderCategoryPicker(state.categories[0]?.id);
@@ -2045,6 +2062,7 @@ async function handleExpenseSubmit(e) {
   const place = sanitizeString($('#expPlace').value, 80);
   const category = sanitizeString($('#expCategory').value, 80) || 'other';
   const date = sanitizeDate($('#expDate').value);
+  const time = sanitizeTime($('#expTime')?.value) || getCurrentTime24();
   const payment = sanitizePayment($('#expPayment').value);
   const note = sanitizeString($('#expNote').value, 160);
 
@@ -2057,7 +2075,7 @@ async function handleExpenseSubmit(e) {
   if (id) {
     const idx = state.expenses.findIndex((x) => x.id === id);
     if (idx !== -1) {
-      const updated = { ...state.expenses[idx], amount, place, category, date, payment, note, updatedAt: ts };
+      const updated = { ...state.expenses[idx], amount, place, category, date, time, payment, note, updatedAt: ts };
       state.expenses[idx] = updated;
       await saveExpense(updated);
       mirrorToFallback(state);
@@ -2065,7 +2083,8 @@ async function handleExpenseSubmit(e) {
       showToast('Expense updated');
     }
   } else {
-    const exp = { id: uid(), amount, place, category, date, payment, note, createdAt: ts, updatedAt: ts };
+    const createdAt = buildTimestampFromDateTime(date, time, ts);
+    const exp = { id: uid(), amount, place, category, date, time, payment, note, createdAt, updatedAt: ts };
     state.expenses.push(exp);
     await saveExpense(exp);
     mirrorToFallback(state);
