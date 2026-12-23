@@ -1537,6 +1537,7 @@ function renderCategoryPicker(selectedId) {
 }
 
 let activePreviewUrl = '';
+let lastOriginalReceiptFile = null;
 let activeCameraStream = null;
 let cameraFacingMode = 'environment';
 
@@ -1944,21 +1945,24 @@ async function handleOcrReviewSubmit(e) {
   showToast(`Saved ${formatMoney(amount, state.settings.currency)} at ${place}`);
 }
 
-async function handleReceiptScan(file) {
+async function handleReceiptScan(file, { skipEditor = false } = {}) {
   if (!file) return;
-  let editedFile = file;
-  try {
-    editedFile = await openImageEditor(file);
-  } catch {
-    editedFile = file;
+  if (!skipEditor) {
+    lastOriginalReceiptFile = file;
+    let editedFile = file;
+    try {
+      editedFile = await openImageEditor(file);
+    } catch {
+      editedFile = file;
+    }
+    if (!editedFile) {
+      // User cancelled editor before scanning
+      if ($('#receiptFileInput')) $('#receiptFileInput').value = '';
+      if ($('#cameraFileInput')) $('#cameraFileInput').value = '';
+      return;
+    }
+    file = editedFile;
   }
-  if (!editedFile) {
-    // User cancelled editor before scanning
-    if ($('#receiptFileInput')) $('#receiptFileInput').value = '';
-    if ($('#cameraFileInput')) $('#cameraFileInput').value = '';
-    return;
-  }
-  file = editedFile;
   clearScanPreview();
   const wrap = $('#scanStatusWrap');
   const img = $('#scanPreviewImg');
@@ -2478,8 +2482,24 @@ function bindEvents() {
         await captureCameraPhoto();
         break;
       case 'clear-scan':
+        lastOriginalReceiptFile = null;
         clearScanPreview();
         break;
+      case 'edit-receipt': {
+        if (!lastOriginalReceiptFile) {
+          showToast('Upload a screenshot first to edit it.');
+          break;
+        }
+        const wasReviewOpen = !$('#ocrReviewModal')?.classList.contains('hidden');
+        if (wasReviewOpen) closeOcrReviewModal();
+        const edited = await openImageEditor(lastOriginalReceiptFile);
+        if (edited) {
+          await handleReceiptScan(edited, { skipEditor: true });
+        } else if (wasReviewOpen) {
+          $('#ocrReviewModal')?.classList.remove('hidden');
+        }
+        break;
+      }
       case 'pick-profile-photo':
         $('#profilePhotoInput')?.click();
         break;
@@ -3014,7 +3034,21 @@ function bindEvents() {
 async function registerServiceWorker() {
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
     try {
-      await navigator.serviceWorker.register('./sw.js');
+      const hadController = Boolean(navigator.serviceWorker.controller);
+      let reloaded = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (hadController && !reloaded) {
+          reloaded = true;
+          window.location.reload();
+        }
+      });
+      const reg = await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' });
+      reg.update().catch(() => {});
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+          reg.update().catch(() => {});
+        }
+      });
     } catch {
       // SW optional during non-secure preview
     }
