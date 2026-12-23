@@ -2554,6 +2554,18 @@ body:has(.auth-overlay:not(.hidden)) {
   width: min(92vw, 400px);
 }
 
+.scan-thumb.clickable,
+.ocr-review-thumb.clickable {
+  cursor: pointer;
+  transition: transform 0.14s, box-shadow 0.14s;
+}
+
+.scan-thumb.clickable:hover,
+.ocr-review-thumb.clickable:hover {
+  transform: scale(1.04);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
 /* Screenshot Editor Modal (Crop & Hide/Paint) */
 #imgEditorModal {
   z-index: 70;
