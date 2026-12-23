@@ -1928,9 +1928,6 @@ async function handleOcrReviewSubmit(e) {
   const createdAt = time ? buildTimestampFromDateTime(date, time, ts) : ts;
   const exp = { id: uid(), amount, place, category, date, time, payment, note, createdAt, updatedAt: ts };
   state.expenses.push(exp);
-  await saveExpense(exp);
-  mirrorToFallback(state);
-  pushExpense(exp).catch(() => {});
 
   const [y, m] = date.split('-').map(Number);
   if (y && m) {
@@ -1938,11 +1935,17 @@ async function handleOcrReviewSubmit(e) {
     state.month = m - 1;
   }
 
+  // Update UI immediately (zero perceived buffer); persist locally & to cloud in background
   closeOcrReviewModal();
   closeExpenseModal();
-  await refreshStorageEstimate();
   render();
   showToast(`Saved ${formatMoney(amount, state.settings.currency)} at ${place}`);
+
+  saveExpense(exp)
+    .then(() => refreshStorageEstimate())
+    .catch(() => {});
+  setTimeout(() => mirrorToFallback(state), 0);
+  pushExpense(exp).catch(() => {});
 }
 
 async function handleReceiptScan(file, { skipEditor = false } = {}) {
@@ -2099,23 +2102,20 @@ async function handleExpenseSubmit(e) {
   }
 
   const ts = Date.now();
+  let itemToSave = null;
   if (id) {
     const idx = state.expenses.findIndex((x) => x.id === id);
     if (idx !== -1) {
       const updated = { ...state.expenses[idx], amount, place, category, date, time, payment, note, updatedAt: ts };
       state.expenses[idx] = updated;
-      await saveExpense(updated);
-      mirrorToFallback(state);
-      pushExpense(updated).catch(() => {});
+      itemToSave = updated;
       showToast('Expense updated');
     }
   } else {
     const createdAt = buildTimestampFromDateTime(date, time, ts);
     const exp = { id: uid(), amount, place, category, date, time, payment, note, createdAt, updatedAt: ts };
     state.expenses.push(exp);
-    await saveExpense(exp);
-    mirrorToFallback(state);
-    pushExpense(exp).catch(() => {});
+    itemToSave = exp;
     // Jump view to the month of the saved expense so the user immediately sees it
     const [y, m] = date.split('-').map(Number);
     if (y && m) {
@@ -2125,28 +2125,38 @@ async function handleExpenseSubmit(e) {
     showToast(`Added ${formatMoney(amount, state.settings.currency)} at ${place}`);
   }
 
+  // Update UI immediately (zero perceived buffer); persist locally & to cloud in background
   closeExpenseModal();
-  await refreshStorageEstimate();
   render();
+
+  if (itemToSave) {
+    saveExpense(itemToSave)
+      .then(() => refreshStorageEstimate())
+      .catch(() => {});
+    setTimeout(() => mirrorToFallback(state), 0);
+    pushExpense(itemToSave).catch(() => {});
+  }
 }
 
 async function deleteExpenseWithUndo(id) {
   const idx = state.expenses.findIndex((e) => e.id === id);
   if (idx === -1) return;
   const [removed] = state.expenses.splice(idx, 1);
-  await deleteExpenseById(id);
-  mirrorToFallback(state);
-  removeExpense(id).catch(() => {});
+
   closeExpenseModal();
   render();
 
-  showToast(`Deleted "${removed.place}"`, async () => {
+  deleteExpenseById(id).catch(() => {});
+  setTimeout(() => mirrorToFallback(state), 0);
+  removeExpense(id).catch(() => {});
+
+  showToast(`Deleted "${removed.place}"`, () => {
     state.expenses.push(removed);
-    await saveExpense(removed);
-    mirrorToFallback(state);
-    pushExpense(removed).catch(() => {});
     render();
     showToast('Expense restored');
+    saveExpense(removed).catch(() => {});
+    setTimeout(() => mirrorToFallback(state), 0);
+    pushExpense(removed).catch(() => {});
   });
 }
 
@@ -3120,27 +3130,27 @@ async function init() {
         openAuthOverlay({ allowClose: false, mode: 'login' });
       }
     },
-    onExpensesSnapshot: async (list) => {
+    onExpensesSnapshot: (list) => {
       if (!state.cloud.user) return;
       state.expenses = list;
-      await replaceAllData({ expenses: state.expenses, categories: state.categories, settings: state.settings }).catch(() => {});
       render();
+      replaceAllData({ expenses: state.expenses, categories: state.categories, settings: state.settings }).catch(() => {});
     },
-    onCategoriesSnapshot: async (list) => {
+    onCategoriesSnapshot: (list) => {
       if (!state.cloud.user) return;
       list.sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
       state.categories = list;
-      await replaceAllData({ expenses: state.expenses, categories: state.categories, settings: state.settings }).catch(() => {});
       render();
+      replaceAllData({ expenses: state.expenses, categories: state.categories, settings: state.settings }).catch(() => {});
     },
-    onSettingsSnapshot: async (settings) => {
+    onSettingsSnapshot: (settings) => {
       if (!state.cloud.user) return;
       state.settings = { ...state.settings, ...settings };
       applyTheme(state.settings.theme);
       applyPrivacy();
-      await saveSettings(state.settings);
-      mirrorToFallback(state);
       render();
+      saveSettings(state.settings).catch(() => {});
+      setTimeout(() => mirrorToFallback(state), 0);
     },
   });
 }
