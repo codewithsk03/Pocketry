@@ -1790,7 +1790,11 @@ async function openGalleryWithPermission() {
     showToast('Gallery access denied — no files were opened.');
     return;
   }
-  $('#receiptFileInput')?.click();
+  const input = $('#receiptFileInput');
+  if (input) {
+    input.value = '';
+    input.click();
+  }
 }
 
 function clearScanPreview() {
@@ -1942,7 +1946,12 @@ async function handleOcrReviewSubmit(e) {
 
 async function handleReceiptScan(file) {
   if (!file) return;
-  const editedFile = await openImageEditor(file);
+  let editedFile = file;
+  try {
+    editedFile = await openImageEditor(file);
+  } catch {
+    editedFile = file;
+  }
   if (!editedFile) {
     // User cancelled editor before scanning
     if ($('#receiptFileInput')) $('#receiptFileInput').value = '';
@@ -2897,11 +2906,19 @@ function bindEvents() {
   // Payment screenshot OCR input (Upload/Gallery, Live Camera, drag-and-drop & clipboard paste)
   $('#receiptFileInput')?.addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
-    if (file) await handleReceiptScan(file);
+    try {
+      if (file) await handleReceiptScan(file);
+    } finally {
+      e.target.value = '';
+    }
   });
   $('#cameraFileInput')?.addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
-    if (file) await handleReceiptScan(file);
+    try {
+      if (file) await handleReceiptScan(file);
+    } finally {
+      e.target.value = '';
+    }
   });
 
   const scanDropZone = $('#scanDropZone');
