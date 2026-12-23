@@ -305,8 +305,10 @@ function extractDate(text) {
 }
 
 function parseTimeMatch(rawH, rawM, meridiem) {
-  let h = Number(rawH);
-  const mi = Number(rawM);
+  const normH = String(rawH || '').replace(/[oO]/g, '0').replace(/[lI]/g, '1');
+  const normM = String(rawM || '').replace(/[oO]/g, '0').replace(/[lI]/g, '1');
+  let h = Number(normH);
+  const mi = Number(normM);
   if (!Number.isInteger(h) || !Number.isInteger(mi) || mi < 0 || mi > 59) return '';
   if (meridiem) {
     if (h < 1 || h > 12) return '';
@@ -321,44 +323,77 @@ function parseTimeMatch(rawH, rawM, meridiem) {
 
 function extractTime(text) {
   const rawLines = String(text || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  // Skip phone top status-bar line when extracting payment time (e.g. "2:35 ... 5G+ ... 18%")
-  const bodyLines = rawLines.filter((l) => !isLikelyStatusBarLine(l));
-  const body = bodyLines.join('\n');
+  // Mark phone status bar lines (including standalone clock on line 0/1 with no date/payment keyword)
+  const dateLineRe = /(\b\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}|\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}|\d{4}-\d{2}-\d{2}|\btoday\b|\byesterday\b)/i;
+  const timeCtxRe = /\b(time|paid\s+on|paid\s+at|completed\s+on|completed\s+at|sent\s+on|on\s+\d|date\s*&?\s*time|timestamp)\b/i;
+  const time12Re = /\b([0Oo]?[1-9]|1[0-2])[:.;]([0-5Oo][0-9Oo])(?:[:.;][0-5]\d)?\s*([ap])\.?\s*([mn])\.?\b/i;
+  const time24Re = /\b([01Oo]?[0-9]|2[0-3]):([0-5][0-9])(?::[0-5]\d)?\b/;
 
-  const dateLineRe = /(\b\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}|\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}|\d{4}-\d{2}-\d{2})/i;
-  const time12Re = /\b(0?[1-9]|1[0-2])[:.;]([0-5]\d)(?:[:.;][0-5]\d)?\s*([ap])\.?\s*([mn])\.?\b/i;
-  const time24Re = /\b([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?\b/;
+  const bodyLines = rawLines.filter((l, idx) => {
+    if (isLikelyStatusBarLine(l)) return false;
+    // Drop top-of-screen phone clock even if Tesseract split 5G+/battery onto another line
+    if (idx <= 1 && !dateLineRe.test(l) && !timeCtxRe.test(l) && /^\d{1,2}[:.]\d{2}\s*([ap]\.?m\.?)?$/i.test(l)) {
+      return false;
+    }
+    return true;
+  });
 
-  // 1. Highest confidence: payment time on the same line as the payment date (never the status bar)
-  for (const line of bodyLines) {
-    if (!dateLineRe.test(line)) continue;
+  const pickTimeFromLine = (line, allow24 = true) => {
     const m12 = time12Re.exec(line);
     if (m12) {
       const t = parseTimeMatch(m12[1], m12[2], m12[3]);
       if (t) return t;
     }
-    const m24 = time24Re.exec(line);
-    if (m24) {
-      const t = parseTimeMatch(m24[1], m24[2], '');
+    if (allow24) {
+      const m24 = time24Re.exec(line);
+      if (m24) {
+        const t = parseTimeMatch(m24[1], m24[2], '');
+        if (t) return t;
+      }
+    }
+    return '';
+  };
+
+  // 1. Highest confidence: payment time on the same line as date/month OR "Time / Paid on / Paid at"
+  for (let i = 0; i < bodyLines.length; i++) {
+    const line = bodyLines[i];
+    if (dateLineRe.test(line) || timeCtxRe.test(line)) {
+      const same = pickTimeFromLine(line, true);
+      if (same) return same;
+      // Check immediately adjacent line (many apps wrap date on one line and time on the next)
+      if (bodyLines[i + 1]) {
+        const next = pickTimeFromLine(bodyLines[i + 1], true);
+        if (next) return next;
+      }
+      if (i > 0 && bodyLines[i - 1] && !/^\d{1,2}[:.]\d{2}$/.test(bodyLines[i - 1])) {
+        const prev = pickTimeFromLine(bodyLines[i - 1], false);
+        if (prev) return prev;
+      }
+    }
+  }
+
+  // 2. Any explicit 12-hour time with AM/PM in the body (skip lines 0–1 to avoid phone clock)
+  for (let i = 0; i < bodyLines.length; i++) {
+    const line = bodyLines[i];
+    if (i === 0 && rawLines[0] === line && !dateLineRe.test(line) && !timeCtxRe.test(line)) continue;
+    const t = pickTimeFromLine(line, false);
+    if (t) return t;
+  }
+
+  // 3. Explicit 24-hour HH:MM time strictly inside body (skip top 2 lines to avoid phone clock)
+  for (let i = 0; i < bodyLines.length; i++) {
+    const line = bodyLines[i];
+    const origIdx = rawLines.indexOf(line);
+    if (origIdx <= 1 && !dateLineRe.test(line) && !timeCtxRe.test(line)) continue;
+    // Skip decimal amounts like "195.00" or "0.21" matching dot separator
+    const strict24 = /\b([01]?[0-9]|2[0-3]):([0-5][0-9])(?::[0-5]\d)?\b/.exec(line);
+    if (strict24) {
+      const t = parseTimeMatch(strict24[1], strict24[2], '');
       if (t) return t;
     }
   }
 
-  // 2. Any explicit 12-hour time with AM/PM (handles OCR typos like "2.35 pm", "2:35pm", "2:35 p.m.", "2:35 pn")
-  const m12Body = time12Re.exec(body);
-  if (m12Body) {
-    const t = parseTimeMatch(m12Body[1], m12Body[2], m12Body[3]);
-    if (t) return t;
-  }
-
-  // 3. Any explicit 24-hour HH:MM time in the receipt body
-  const m24Body = time24Re.exec(body);
-  if (m24Body) {
-    const t = parseTimeMatch(m24Body[1], m24Body[2], '');
-    if (t) return t;
-  }
-
-  // Never fake the upload time as the payment time — leave blank so user knows to enter it if missing
+  // Never fake the upload time or phone clock as payment time
   return '';
 }
 
