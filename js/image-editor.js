@@ -97,7 +97,8 @@ function clampRect(r, maxW, maxH) {
 
 function fitCanvasDisplay() {
   if (!editorState) return;
-  const { displayCanvas, workingCanvas, els } = editorState;
+  const { workingCanvas, els } = editorState;
+  const displayCanvas = els.displayCanvas;
   const stage = displayCanvas.parentElement;
   const availW = Math.max(200, (stage?.clientWidth || window.innerWidth - 48) - 16);
   const availH = Math.max(200, Math.min(440, Math.round(window.innerHeight * 0.52)));
@@ -118,7 +119,8 @@ function fitCanvasDisplay() {
 
 function drawPreview() {
   if (!editorState) return;
-  const { displayCanvas, workingCanvas, cropRect, mode } = editorState;
+  const { workingCanvas, cropRect, mode, els } = editorState;
+  const displayCanvas = els.displayCanvas;
   if (displayCanvas.width !== workingCanvas.width || displayCanvas.height !== workingCanvas.height) {
     displayCanvas.width = workingCanvas.width;
     displayCanvas.height = workingCanvas.height;
@@ -250,26 +252,35 @@ function cleanup(resultFile) {
 }
 
 async function decodeImageForCanvas(file) {
-  // 1. Standard HTMLImageElement + ObjectURL (most reliable for Android/iOS canvas drawImage)
+  // 1. Standard HTMLImageElement + ObjectURL (revoke ONLY inside cleanup() AFTER drawImage!)
   let objectUrl = '';
   try {
+    const url = URL.createObjectURL(file);
+    objectUrl = url;
     const img = await new Promise((resolve, reject) => {
-      objectUrl = URL.createObjectURL(file);
       const el = new Image();
       el.onload = () => resolve(el);
       el.onerror = () => reject(new Error('ObjectURL decode failed'));
-      el.src = objectUrl;
+      el.src = url;
     });
     if (typeof img.decode === 'function') {
       await img.decode().catch(() => {});
     }
     if ((img.naturalWidth || img.width) > 0) {
-      return { source: img, width: img.naturalWidth || img.width, height: img.naturalHeight || img.height, cleanup: () => {} };
+      return {
+        source: img,
+        width: img.naturalWidth || img.width,
+        height: img.naturalHeight || img.height,
+        cleanup: () => URL.revokeObjectURL(url),
+      };
     }
+    URL.revokeObjectURL(url);
+    objectUrl = '';
   } catch {
-    // Fall through to DataURL fallback
-  } finally {
-    if (objectUrl) URL.revokeObjectURL(objectUrl);
+    if (objectUrl) {
+      URL.revokeObjectURL(objectUrl);
+      objectUrl = '';
+    }
   }
 
   // 2. DataURL fallback (handles picky Android WebViews / content:// URIs)
