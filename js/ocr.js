@@ -715,9 +715,125 @@ export function parsePaymentReceiptText(rawText, categories = []) {
   };
 }
 
+const VISION_ENDPOINT = '/.netlify/functions/scan-receipt';
+const VISION_MAX_DIM = 1400;
+
+async function prepareImageForVision(file) {
+  if (typeof document === 'undefined') return null;
+  let objectUrl = '';
+  try {
+    let source;
+    let srcW;
+    let srcH;
+    let cleanup = () => {};
+
+    if (typeof createImageBitmap === 'function') {
+      try {
+        const bmp = await createImageBitmap(file);
+        source = bmp;
+        srcW = bmp.width;
+        srcH = bmp.height;
+        cleanup = () => bmp.close?.();
+      } catch {
+        // Fall through to Image element
+      }
+    }
+    if (!source) {
+      const img = await new Promise((resolve, reject) => {
+        objectUrl = URL.createObjectURL(file);
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Image decode failed'));
+        el.src = objectUrl;
+      });
+      source = img;
+      srcW = img.naturalWidth || img.width;
+      srcH = img.naturalHeight || img.height;
+    }
+    if (!srcW || !srcH) {
+      cleanup();
+      return null;
+    }
+
+    const scale = Math.max(srcW, srcH) > VISION_MAX_DIM ? VISION_MAX_DIM / Math.max(srcW, srcH) : 1;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(srcW * scale));
+    canvas.height = Math.max(1, Math.round(srcH * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      cleanup();
+      return null;
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+    cleanup();
+
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+    const base64 = dataUrl.split(',')[1] || '';
+    return base64 ? { base64, mimeType: 'image/jpeg' } : null;
+  } catch {
+    return null;
+  } finally {
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
+}
+
+async function scanWithVisionApi(file, categories = [], onProgress = () => {}) {
+  // Only attempt serverless Vision API on hosted HTTPS (not local file:// / localhost dev server)
+  const host = typeof location !== 'undefined' ? location.hostname : '';
+  if (!host || host === 'localhost' || host === '127.0.0.1') return null;
+
+  onProgress({ label: 'Optimizing screenshot…', pct: 15 });
+  const payload = await prepareImageForVision(file);
+  if (!payload) return null;
+
+  onProgress({ label: 'Reading payment details with AI…', pct: 48 });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 16000);
+  try {
+    const res = await fetch(VISION_ENDPOINT, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        imageBase64: payload.base64,
+        mimeType: payload.mimeType,
+        categories: categories.slice(0, 40).map((c) => ({ id: c.id, name: c.name })),
+      }),
+    });
+    if (!res.ok) return null;
+    const json = await res.json();
+    if (!json?.ok || !json?.data) return null;
+
+    const d = json.data;
+    const validCatIds = new Set(categories.map((c) => c.id));
+    const category = validCatIds.has(d.category)
+      ? d.category
+      : (validCatIds.has('other') ? 'other' : (categories[0]?.id || 'other'));
+
+    onProgress({ label: 'Extracted details — please confirm!', pct: 98 });
+    return {
+      amount: sanitizeAmount(d.amount),
+      place: sanitizeString(d.place, 80),
+      date: sanitizeDate(d.date) || getTodayISO(),
+      time: sanitizeTime(d.time),
+      payment: ['UPI', 'Cash', 'Card', 'Bank', 'Wallet'].includes(d.payment) ? d.payment : 'UPI',
+      note: '',
+      category,
+      rawLength: 1,
+      engine: 'vision',
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 /**
- * Run OCR strictly on-device inside the browser via Tesseract.js WASM.
- * Images are NEVER uploaded to any server.
+ * Scan payment screenshot using accurate Gemini Vision serverless endpoint when configured,
+ * with automatic private on-device Tesseract.js fallback when offline or unconfigured.
  */
 export async function scanPaymentScreenshot(file, categories = [], onProgress = () => {}) {
   if (!file) throw new Error('No screenshot selected.');
@@ -730,6 +846,13 @@ export async function scanPaymentScreenshot(file, categories = [], onProgress = 
     throw new Error('Screenshot is too large (max 10 MB).');
   }
 
+  // 1. Primary: High-accuracy AI Vision (reads ₹, 2 vs 3, PhonePe, GPay, Paytm, super.money, etc.)
+  const visionResult = await scanWithVisionApi(file, categories, onProgress);
+  if (visionResult) {
+    return visionResult;
+  }
+
+  // 2. Automatic Fallback: On-device Tesseract.js WASM (₹0 offline, no external API)
   onProgress({ label: 'Enhancing screenshot for scanning…', pct: 8 });
   const { input: prepared, canvas } = await preprocessImageForOcr(file);
 
