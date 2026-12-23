@@ -33,12 +33,17 @@ const CATEGORY_RULES = [
   { id: 'education', re: /\b(udemy|coursera|school|college|university|tuition|coaching|books?|stationery|exam|course|fees?|library|allen|unacademy|pw|physicswallah)\b/i },
 ];
 
-const NOISE_LINE_RE = /^(paid|sent|completed|success|successful|payment successful|transaction successful|money sent|to|from|powered by|upi|upi transaction|transaction id|utr|ref|reference|debited from|credited|view details|share|repeat|split|done|back|retry|need help|check balance|receipt|paid via|google pay|phonepe|paytm|bhim|amazon pay|cred|\d{1,2}:\d{2}\s*(am|pm)?)$/i;
+const NOISE_LINE_RE = /^(paid|sent|completed|success|successful|successfully paid|payment successful|transaction successful|payment completed|transaction completed|transaction details|money sent|to|from|powered by|upi|upi id|upi transaction|transaction id|txn id|utr|ref|reference|reference id|reference no|upi ref|upi ref no|debited from|credited|credited to|view details|share|share receipt|repeat|split|split expense|done|back|retry|need help|help|support|check balance|receipt|paid via|paid securely|google pay|gpay|phonepe|paytm|bhim|amazon pay|cred|super\.money|navi|slice|pay again|send again|add note|message|bank transfer|\d{1,2}:\d{2}\s*(am|pm)?)$/i;
+
+const STATUS_BAR_RE = /(\b\d{1,3}\s*%\s*$|\b(5g\+?|4g\+?|3g|lte|volte|wifi|kb\/s|mb\/s)\b|^\d{1,2}:\d{2}\b.{0,30}\d{1,2}\s*%)/i;
+
+const REF_SKIP_WORDS = /^(reference|transaction|successful|completed|available|transfer|payment|details|number|receipt|account|balance|message|merchant)$/i;
 
 let cachedTesseract = null;
 
 function parseNumberToken(raw) {
-  const cleaned = String(raw || '').replace(/,/g, '').trim();
+  const cleaned = String(raw || '').replace(/,/g, '').replace(/\s+/g, '').trim();
+  if (!/^\d+(?:\.\d{1,2})?$/.test(cleaned)) return null;
   const n = parseFloat(cleaned);
   if (!Number.isFinite(n) || n <= 0) return null;
   // Filter out phone numbers / long reference IDs that sneak in
@@ -46,13 +51,29 @@ function parseNumberToken(raw) {
   return sanitizeAmount(n);
 }
 
-function extractAmount(text) {
-  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+function isLikelyStatusBarLine(line) {
+  const s = String(line || '').trim();
+  if (!s) return true;
+  if (STATUS_BAR_RE.test(s)) return true;
+  // Detect OCR'd icon-bar soup like "2:35 ut Wa See? 56+ tl il J 18%"
+  if (/^\d{1,2}:\d{2}\b/.test(s) && s.split(/\s+/).length >= 3) return true;
+  const tokens = s.split(/\s+/).filter(Boolean);
+  if (tokens.length >= 4) {
+    const shortOrJunk = tokens.filter((t) => t.length <= 2 || /[?+%\\|=<>^~_]/.test(t)).length;
+    if (shortOrJunk / tokens.length >= 0.6) return true;
+  }
+  return false;
+}
 
-  // 1. Highest confidence: explicit currency marker (₹, Rs, Rs., INR)
+function extractAmount(text) {
+  const rawLines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const lines = rawLines.filter((l) => !isLikelyStatusBarLine(l));
+  const cleanText = lines.join('\n');
+
+  // 1. Highest confidence: explicit currency marker (₹, Rs, Rs., INR, plus common OCR lookalikes ¥ £ €)
   const currencyMatches = [];
-  const curRe = /(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d{1,2})?)/gi;
-  for (const m of text.matchAll(curRe)) {
+  const curRe = /(?:₹|rs\.?|inr|¥|£|€)\s*([\d,]+(?:\.\d{1,2})?)/gi;
+  for (const m of cleanText.matchAll(curRe)) {
     const val = parseNumberToken(m[1]);
     if (val !== null) currencyMatches.push(val);
   }
@@ -62,23 +83,48 @@ function extractAmount(text) {
   }
 
   // 2. Context-based: amount near "Paid", "Sent", "Debited", "Total", "Amount"
-  const ctxRe = /(?:paid|sent|debited|total|amount|bill\s*amount)[^0-9]{0,18}([\d,]+(?:\.\d{1,2})?)/gi;
+  const ctxRe = /(?:paid|sent|debited|total|amount|bill\s*amount)[^0-9\n]{0,18}([\d,]+(?:\.\d{1,2})?)/gi;
   const ctxMatches = [];
-  for (const m of text.matchAll(ctxRe)) {
+  for (const m of cleanText.matchAll(ctxRe)) {
     const val = parseNumberToken(m[1]);
     if (val !== null) ctxMatches.push(val);
   }
-  if (ctxMatches.length > 0) return ctxMatches[0];
+  if (ctxMatches.length > 0) return Math.max(...ctxMatches);
 
-  // 3. Fallback: standalone large formatted number on an early top-half line (common when OCR misses '₹')
-  for (const line of lines.slice(0, 12)) {
-    const m = /^[^0-9a-zA-Z]{0,2}\s*([\d]{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d{2,6}(?:\.\d{1,2})?)\s*$/.exec(line);
+  // 3. Fallback: standalone amount line where Tesseract misread ₹ as F/R/T/Z/7/=/•/etc. or dropped ₹ completely
+  const heroCandidates = [];
+  for (const line of lines.slice(0, 18)) {
+    // Skip lines that look like dates, times, percentages, or phone numbers
+    if (/\d{1,2}:\d{2}|\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\b|%/i.test(line)) {
+      continue;
+    }
+    const m = /^(?:[₹RsFfRrTtZz¥£€=•·*—–\-+]\s*)?([\d]{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d{1,7}(?:\.\d{1,2}))\s*$/.exec(line)
+      || /^(?:[₹¥£€]|rs\.?|inr|[FfRrZz=—–\-])\s*([\d]{1,7})\s*$/i.exec(line)
+      || /^([\d]{2,6})\s*$/.exec(line);
     if (m) {
       const val = parseNumberToken(m[1]);
-      // Skip likely years (1999..2035) unless decimal present
-      if (val !== null && !(val >= 1990 && val <= 2040 && !m[1].includes('.'))) {
-        return val;
-      }
+      if (val === null) continue;
+      // Skip likely years (1990..2040) unless decimal or comma is present
+      const hasFormat = m[1].includes('.') || m[1].includes(',');
+      if (val >= 1990 && val <= 2040 && !hasFormat) continue;
+      // Skip 10-digit/long numbers already caught by parseNumberToken
+      heroCandidates.push({ val, hasFormat });
+    }
+  }
+  if (heroCandidates.length > 0) {
+    const formatted = heroCandidates.filter((c) => c.hasFormat);
+    const pool = formatted.length > 0 ? formatted : heroCandidates;
+    return Math.max(...pool.map((c) => c.val));
+  }
+
+  // 4. Last fallback: explicit "amount" token with a misread single prefix on same line as checkmark garbage
+  for (const line of lines.slice(0, 14)) {
+    if (/\d{1,2}:\d{2}|\d{1,2}[\/\-]\d{1,2}|%|xx|xxxx|\*{2,}/i.test(line)) continue;
+    const m = /(?:^|\s)[₹¥£€]\s*([\d,]+(?:\.\d{1,2})?)(?:\s|$)/.exec(line)
+      || /\b(\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?)\b/.exec(line);
+    if (m) {
+      const val = parseNumberToken(m[1]);
+      if (val !== null) return val;
     }
   }
   return null;
@@ -86,7 +132,7 @@ function extractAmount(text) {
 
 function cleanMerchantName(raw) {
   let s = String(raw || '')
-    .replace(/^(paid\s+to|sent\s+to|transferred\s+to|payment\s+to|to|merchant)\s*[:\-]?\s*/i, '')
+    .replace(/^(paid\s+to|sent\s+to|money\s+sent\s+to|transferred\s+to|payment\s+to|paid\s+at|to|merchant)\s*[:\-]?\s*/i, '')
     .replace(/[|•·<>]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -94,41 +140,45 @@ function cleanMerchantName(raw) {
   s = s.replace(/\s+[a-z0-9._-]+@[a-z0-9.-]+$/i, '').trim();
   if (s.length < 2) return '';
   if (NOISE_LINE_RE.test(s)) return '';
-  if (/^\d[\d\s\-()+]+$/.test(s)) return ''; // phone number only
+  if (isLikelyStatusBarLine(s)) return '';
+  if (/^\d[\d\s\-()+%]+$/.test(s)) return ''; // phone number / percent only
   if (/^[a-z0-9._-]+@[a-z]+$/i.test(s)) {
     // Convert merchant UPI handle into readable label (e.g. zomato.pay@icici -> zomato)
     s = s.split('@')[0].replace(/[._-]+/g, ' ').trim();
   }
+  // Reject strings that contain lots of non-letter symbols (e.g. OCR noise)
+  const letters = (s.match(/[a-zA-Z]/g) || []).length;
+  if (letters < 2 || letters / s.replace(/\s+/g, '').length < 0.5) return '';
   return sanitizeString(s, 60);
 }
 
 function extractPlace(text) {
-  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).filter((l) => !isLikelyStatusBarLine(l));
 
   // 1. Explicit "Paid to / Sent to / Payment to" label (same line or next line)
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (/^(?:paid\s+to|sent\s+to|transferred\s+to|payment\s+to|to)\b/i.test(line)) {
+    if (/^(?:paid\s+to|sent\s+to|money\s+sent\s+to|transferred\s+to|payment\s+to|paid\s+at|to)\b/i.test(line)) {
       const sameLine = cleanMerchantName(line);
       if (sameLine) return sameLine;
-      if (lines[i + 1]) {
-        const nextLine = cleanMerchantName(lines[i + 1]);
+      for (let j = i + 1; j <= Math.min(i + 2, lines.length - 1); j++) {
+        const nextLine = cleanMerchantName(lines[j]);
         if (nextLine) return nextLine;
       }
     }
-    const inlineTo = /(?:paid\s+to|sent\s+to|payment\s+to)\s+(.+)/i.exec(line);
+    const inlineTo = /(?:paid\s+to|sent\s+to|payment\s+to|paid\s+at)\s+(.+)/i.exec(line);
     if (inlineTo) {
       const m = cleanMerchantName(inlineTo[1]);
       if (m) return m;
     }
   }
 
-  // 2. Look for first clean capitalized merchant-looking line near top of screenshot
-  for (const line of lines.slice(0, 10)) {
+  // 2. Look for first clean merchant-looking line (skip dates, amounts, banking boilerplate & status bars)
+  for (const line of lines.slice(0, 14)) {
     if (NOISE_LINE_RE.test(line)) continue;
     if (/^\d{1,2}[\/\-\s][a-z0-9]+[\/\-\s]\d{2,4}/i.test(line)) continue;
-    if (/^[\d₹rs.,\s]+$/i.test(line)) continue;
-    if (/(utr|transaction|debited|credited|account|bank|upi|balance|ifsc|masked|xxxx)/i.test(line)) continue;
+    if (/^[\d₹¥£€rs.,\s]+$/i.test(line)) continue;
+    if (/(utr|transaction|debited|credited|account|bank\s*name|upi\s*(id|ref|pin)|balance|ifsc|masked|xxxx|\b\d{4}\s*\*{2,}|\*{4}|google pay|phonepe|paytm|successfully|completed|reference|powered by)/i.test(line)) continue;
     if (line.length >= 3 && line.length <= 42 && /[a-zA-Z]{2,}/.test(line)) {
       const cleaned = cleanMerchantName(line);
       if (cleaned) return cleaned;
@@ -185,11 +235,81 @@ function extractPaymentMode(text) {
 }
 
 function extractRefNote(text) {
-  const utr = /\b(?:utr|upi\s*(?:ref|txn|transaction)?\s*(?:id|no\.?)?|ref(?:erence)?\s*(?:id|no\.?)?)\s*[:#\-]?\s*([A-Z0-9]{8,22})/i.exec(text);
-  if (utr && utr[1]) {
-    return sanitizeString(`Ref: ${utr[1]}`, 80);
+  const re = /\b(?:utr|upi\s*(?:ref(?:erence)?|txn|transaction)?\s*(?:id|no\.?)?|ref(?:erence)?\s*(?:id|no\.?)?)\s*[:#\-]?\s*([A-Z0-9]{8,24})/gi;
+  for (const m of text.matchAll(re)) {
+    const token = m[1];
+    if (!token || REF_SKIP_WORDS.test(token)) continue;
+    // Real UTR / reference IDs must contain at least 4 digits
+    const digitCount = (token.match(/\d/g) || []).length;
+    if (digitCount < 4) continue;
+    return sanitizeString(`Ref: ${token}`, 80);
   }
   return '';
+}
+
+async function preprocessImageForOcr(file) {
+  if (typeof document === 'undefined') return file;
+  let objectUrl = '';
+  try {
+    const img = await new Promise((resolve, reject) => {
+      objectUrl = URL.createObjectURL(file);
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Image decode failed'));
+      el.src = objectUrl;
+    });
+
+    const srcW = img.naturalWidth || img.width;
+    const srcH = img.naturalHeight || img.height;
+    if (!srcW || !srcH) return file;
+
+    // Upscale narrow screenshots and cap huge photos for crisp digits + fast OCR
+    const scale = srcW < 1200 ? Math.min(2.2, 1400 / srcW) : srcW > 2000 ? 2000 / srcW : 1;
+    const drawW = Math.round(srcW * scale);
+    const drawH = Math.round(srcH * scale);
+    const pad = 24;
+
+    const canvas = document.createElement('canvas');
+    canvas.width = drawW + pad * 2;
+    canvas.height = drawH + pad * 2;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return file;
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, pad, pad, drawW, drawH);
+
+    // Grayscale + auto-invert dark-mode screenshots + gentle contrast stretch
+    const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const d = imgData.data;
+    let sum = 0;
+    let count = 0;
+    for (let i = 0; i < d.length; i += 16) {
+      sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      count++;
+    }
+    const isDark = count > 0 && sum / count < 125;
+
+    for (let i = 0; i < d.length; i += 4) {
+      let lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      if (isDark) lum = 255 - lum;
+      // Gentle contrast boost so muted grey/gold text pops without killing anti-aliasing
+      lum = Math.max(0, Math.min(255, Math.round((lum - 128) * 1.28 + 128)));
+      d[i] = lum;
+      d[i + 1] = lum;
+      d[i + 2] = lum;
+    }
+    ctx.putImageData(imgData, 0, 0);
+
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    return blob || file;
+  } catch {
+    return file;
+  } finally {
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
 }
 
 function guessCategory(place, text, categories) {
@@ -242,7 +362,10 @@ export async function scanPaymentScreenshot(file, categories = [], onProgress = 
     throw new Error('Screenshot is too large (max 10 MB).');
   }
 
-  onProgress({ label: 'Loading scanner (first time only)…', pct: 10 });
+  onProgress({ label: 'Enhancing screenshot for scanning…', pct: 8 });
+  const prepared = await preprocessImageForOcr(file);
+
+  onProgress({ label: 'Loading scanner (first time only)…', pct: 14 });
   if (!cachedTesseract) {
     cachedTesseract = await import(TESSERACT_CDN);
   }
@@ -251,10 +374,12 @@ export async function scanPaymentScreenshot(file, categories = [], onProgress = 
     throw new Error('Could not initialize OCR scanner.');
   }
 
+  let passOffset = 0;
+  let passSpan = 72;
   const worker = await createWorker('eng', 1, {
     logger: (m) => {
       if (m.status === 'recognizing text') {
-        const pct = 25 + Math.round((m.progress || 0) * 70);
+        const pct = Math.min(96, 22 + passOffset + Math.round((m.progress || 0) * passSpan));
         onProgress({ label: `Reading screenshot… ${Math.round((m.progress || 0) * 100)}%`, pct });
       } else if (m.status) {
         onProgress({ label: 'Preparing on-device OCR…', pct: 18 });
@@ -263,10 +388,40 @@ export async function scanPaymentScreenshot(file, categories = [], onProgress = 
   });
 
   try {
-    const result = await worker.recognize(file);
-    const text = result?.data?.text || '';
+    const result = await worker.recognize(prepared);
+    const primaryText = result?.data?.text || '';
+    let parsed = parsePaymentReceiptText(primaryText, categories);
+
+    // Retry with sparse-text layout mode when hero bold amount or merchant was missed
+    if (parsed.amount === null || !parsed.place) {
+      passOffset = 52;
+      passSpan = 20;
+      onProgress({ label: 'Double-checking amount & merchant…', pct: 82 });
+      try {
+        await worker.setParameters({ tessedit_pageseg_mode: '11' });
+        const retryResult = await worker.recognize(prepared);
+        const retryText = retryResult?.data?.text || '';
+        const retryParsed = parsePaymentReceiptText(retryText, categories);
+        if (parsed.amount === null && retryParsed.amount !== null) {
+          parsed.amount = retryParsed.amount;
+        }
+        if (!parsed.place && retryParsed.place) {
+          parsed.place = retryParsed.place;
+        }
+        if (!parsed.note && retryParsed.note) {
+          parsed.note = retryParsed.note;
+        }
+        if (parsed.category === 'other' && retryParsed.category !== 'other') {
+          parsed.category = retryParsed.category;
+        }
+        parsed.rawLength = Math.max(parsed.rawLength, retryParsed.rawLength);
+      } catch {
+        // Keep primary pass result if sparse fallback fails
+      }
+    }
+
     onProgress({ label: 'Extracting payment details…', pct: 98 });
-    return parsePaymentReceiptText(text, categories);
+    return parsed;
   } finally {
     await worker.terminate().catch(() => {});
   }
