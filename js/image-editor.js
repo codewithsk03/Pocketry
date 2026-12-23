@@ -133,6 +133,50 @@ function cleanup(resultFile) {
   resolve(resultFile);
 }
 
+async function decodeImageForCanvas(file) {
+  // 1. Modern fast path (most reliable on Android Chrome & PWAs)
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bmp = await createImageBitmap(file);
+      return { source: bmp, width: bmp.width, height: bmp.height, cleanup: () => bmp.close?.() };
+    } catch {
+      // Fall through to Image element fallback
+    }
+  }
+
+  // 2. ObjectURL fallback
+  let objectUrl = '';
+  try {
+    const img = await new Promise((resolve, reject) => {
+      objectUrl = URL.createObjectURL(file);
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('ObjectURL decode failed'));
+      el.src = objectUrl;
+    });
+    return { source: img, width: img.naturalWidth || img.width, height: img.naturalHeight || img.height, cleanup: () => {} };
+  } catch {
+    // Fall through to DataURL fallback
+  } finally {
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
+
+  // 3. DataURL fallback (handles picky mobile WebViews)
+  const dataUrl = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('FileReader failed'));
+    reader.readAsDataURL(file);
+  });
+  const img = await new Promise((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('DataURL decode failed'));
+    el.src = dataUrl;
+  });
+  return { source: img, width: img.naturalWidth || img.width, height: img.naturalHeight || img.height, cleanup: () => {} };
+}
+
 /**
  * Open the on-device screenshot editor (Crop & Paint/Hide sensitive info).
  * Resolves with:
@@ -151,26 +195,19 @@ export async function openImageEditor(file) {
   const displayCanvas = document.getElementById('imgEditorCanvas');
   if (!modal || !displayCanvas) return file;
 
-  let objectUrl = '';
-  let img;
+  let decoded;
   try {
-    img = await new Promise((resolve, reject) => {
-      objectUrl = URL.createObjectURL(file);
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('Image decode failed'));
-      el.src = objectUrl;
-    });
+    decoded = await decodeImageForCanvas(file);
   } catch {
-    if (objectUrl) URL.revokeObjectURL(objectUrl);
     return file;
-  } finally {
-    if (objectUrl) URL.revokeObjectURL(objectUrl);
   }
 
-  const srcW = img.naturalWidth || img.width;
-  const srcH = img.naturalHeight || img.height;
-  if (!srcW || !srcH) return file;
+  const srcW = decoded.width;
+  const srcH = decoded.height;
+  if (!srcW || !srcH) {
+    decoded.cleanup();
+    return file;
+  }
 
   const scale = Math.max(srcW, srcH) > MAX_CANVAS_DIM ? MAX_CANVAS_DIM / Math.max(srcW, srcH) : 1;
   const origCanvas = document.createElement('canvas');
@@ -179,7 +216,8 @@ export async function openImageEditor(file) {
   const origCtx = origCanvas.getContext('2d');
   origCtx.imageSmoothingEnabled = true;
   origCtx.imageSmoothingQuality = 'high';
-  origCtx.drawImage(img, 0, 0, origCanvas.width, origCanvas.height);
+  origCtx.drawImage(decoded.source, 0, 0, origCanvas.width, origCanvas.height);
+  decoded.cleanup();
 
   // If another editor session was open, cancel it cleanly
   if (editorState) cleanup(null);
