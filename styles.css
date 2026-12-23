@@ -2651,6 +2651,7 @@ body:has(.auth-overlay:not(.hidden)) {
   border: 1px solid var(--border);
   border-radius: 14px;
   padding: 8px;
+  min-height: 220px;
   max-height: 56dvh;
   overflow: hidden;
   touch-action: none;
@@ -2660,8 +2661,6 @@ body:has(.auth-overlay:not(.hidden)) {
   display: block;
   max-width: 100%;
   max-height: 52dvh;
-  width: auto;
-  height: auto;
   border-radius: 8px;
   touch-action: none;
   cursor: crosshair;
