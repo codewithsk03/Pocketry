@@ -65,6 +65,30 @@ function isLikelyStatusBarLine(line) {
   return false;
 }
 
+function normalizeMisreadRupeeToken(rawToken, cleanText) {
+  const s = String(rawToken || '').trim();
+  // On Indian UPI receipts (super.money, Paytm, PhonePe, GPay), Tesseract 'eng' often reads bold '₹' as leading '7'
+  // (e.g. ₹195 -> 7195). Genuine amounts >= 1,000 normally include a comma (7,195) or explicit ₹/Rs marker.
+  const m = /^7(\d{2,4}(?:\.\d{1,2})?)$/.exec(s);
+  if (!m) return s;
+  const stripped = m[1];
+  const strippedNum = parseFloat(stripped);
+  if (!Number.isFinite(strippedNum) || strippedNum < 1) return s;
+
+  // Strong proof 1: stripped amount appears verbatim somewhere else in the receipt
+  const escaped = stripped.replace('.', '\\.');
+  if (new RegExp(`(?<!\\d)${escaped}(?!\\d)`).test(cleanText)) {
+    return stripped;
+  }
+
+  // Strong proof 2: 4-digit unformatted "7xxx" (e.g. 7195) on an Indian UPI/cashback screenshot
+  const isUpiReceipt = /\b(upi|paid|payment|cashback|earned|debited|super\.money|phonepe|paytm|google\s*pay|gpay|bhim|cred|successful|completed)\b/i.test(cleanText);
+  if (isUpiReceipt && /^7\d{3}(?:\.\d{1,2})?$/.test(s) && strippedNum >= 10) {
+    return stripped;
+  }
+  return s;
+}
+
 function extractAmount(text) {
   const rawLines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const lines = rawLines.filter((l) => !isLikelyStatusBarLine(l));
@@ -102,12 +126,12 @@ function extractAmount(text) {
       || /^(?:[₹¥£€]|rs\.?|inr|[FfRrZz=—–\-])\s*([\d]{1,7})\s*$/i.exec(line)
       || /^([\d]{2,6})\s*$/.exec(line);
     if (m) {
-      const val = parseNumberToken(m[1]);
+      const normalized = m[1].includes(',') ? m[1] : normalizeMisreadRupeeToken(m[1], cleanText);
+      const val = parseNumberToken(normalized);
       if (val === null) continue;
       // Skip likely years (1990..2040) unless decimal or comma is present
-      const hasFormat = m[1].includes('.') || m[1].includes(',');
+      const hasFormat = normalized.includes('.') || normalized.includes(',');
       if (val >= 1990 && val <= 2040 && !hasFormat) continue;
-      // Skip 10-digit/long numbers already caught by parseNumberToken
       heroCandidates.push({ val, hasFormat });
     }
   }
@@ -132,7 +156,7 @@ function extractAmount(text) {
 
 const CODE_LIKE_RE = /^(?:[A-Z]{2,6}\d{3,}[A-Z0-9]*|\d{3,}[A-Z]+[A-Z0-9]*|(?=[A-Z0-9]*\d{2,})[A-Z0-9]{10,}|(?:TXN|UTR|REF|ORD|ORDER|ID|NO|PAY|INV|BILL)[A-Z0-9_-]*\d[A-Z0-9_-]*)$/i;
 const UPI_ID_RE = /[a-z0-9._-]{2,}@[a-z]{2,}/i;
-const BANK_NOISE_RE = /\b(hdfc|icici|sbi|state\s*bank|axis|kotak|pnb|canara|bob|bank\s*of|union\s*bank|indusind|yes\s*bank|idfc|federal\s*bank|rbl|paytm\s*payments|airtel\s*payments|jio\s*payments|savings?\s*a\/c|current\s*a\/c|a\/c|ac\s*no|ifsc|utr|rrn|txn|transaction|reference|ref\s*no|order\s*id|debited|credited|account|balance|masked|xxxx|google\s*pay|phonepe|paytm|bhim|cred|amazon\s*pay|super\.money|successfully|completed|powered\s*by|verified|merchant\s*id|paid\s*from|paid\s*via|paid\s*using|secure\s*payment|money\s*sent|sent\s*using|upi\s*id|upi\s*pin|upi\s*ref|check\s*balance|need\s*help|view\s*details)\b/i;
+const BANK_NOISE_RE = /\b(hdfc|icici|sbi|state\s*bank|axis|kotak|pnb|canara|bob|bank\s*of|union\s*bank|indusind|yes\s*bank|idfc|federal\s*bank|rbl|paytm\s*payments|airtel\s*payments|jio\s*payments|savings?\s*a\/c|current\s*a\/c|a\/c|ac\s*no|ifsc|utr|rrn|txn|transaction|reference|ref\s*no|order\s*id|debited|credited|account|balance|masked|xxxx|google\s*pay|phonepe|paytm|bhim|cred|amazon\s*pay|super\.money|successfully|completed|powered\s*by|verified|merchant\s*id|paid\s*from|paid\s*via|paid\s*using|secure\s*payment|money\s*sent|sent\s*using|upi\s*id|upi\s*pin|upi\s*ref|check\s*balance|need\s*help|view\s*details|cashback|earned|reward|rewards|scratch|voucher|coupon|coins|supercoins|points|offer|offers|discount|congrat|congrats|congratulations|lucky|jackpot|refer|invite|promo|bonus|saved|you\s+have)\b/i;
 
 function isCodeLikeToken(s) {
   const trimmed = String(s || '').trim();
@@ -152,6 +176,7 @@ function isCodeLikeToken(s) {
 
 function cleanMerchantName(raw) {
   let s = String(raw || '')
+    .replace(/^[\\\/\-_•·*:,;'"~`]+/, '')
     .replace(/^(paid\s+to|sent\s+to|money\s+sent\s+to|transferred\s+to|payment\s+to|paid\s+at|recipient|receiver|beneficiary|payee|merchant|to)\s*[:\-]?\s*/i, '')
     .replace(/[|•·<>]+/g, ' ')
     // Strip trailing currency/amounts glued to the same line (e.g. "Zomato ₹349")
@@ -161,6 +186,7 @@ function cleanMerchantName(raw) {
   // Remove trailing UPI IDs if glued onto same line
   s = s.replace(/\s+[a-z0-9._-]+@[a-z0-9.-]+$/i, '').trim();
   if (s.length < 2) return '';
+  if (/%/.test(s)) return ''; // reject promo/cashback/battery percentages
   if (NOISE_LINE_RE.test(s)) return '';
   if (isLikelyStatusBarLine(s)) return '';
   if (isCodeLikeToken(s)) return '';
@@ -171,6 +197,7 @@ function cleanMerchantName(raw) {
     if (/^\d+$/.test(local.replace(/\s+/g, '')) || local.length < 2) return '';
     s = local;
   }
+  if (BANK_NOISE_RE.test(s)) return '';
   // Reject strings that contain lots of non-letter symbols (e.g. OCR noise)
   const letters = (s.match(/[a-zA-Z]/g) || []).length;
   if (letters < 2 || letters / s.replace(/\s+/g, '').length < 0.55) return '';
@@ -297,8 +324,52 @@ function extractRefNote(text) {
   return '';
 }
 
+function detectRupeeMisreadAsSeven(canvas, words) {
+  if (!canvas || !Array.isArray(words) || words.length === 0) return null;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+
+  for (const w of words) {
+    const raw = String(w?.text || '').trim();
+    if (!/^7(\d{2,4}(?:\.\d{1,2})?)$/.test(raw) || raw.includes(',')) continue;
+    const b = w.bbox;
+    if (!b || b.x1 <= b.x0 || b.y1 <= b.y0) continue;
+    const boxW = Math.round(b.x1 - b.x0);
+    const boxH = Math.round(b.y1 - b.y0);
+    if (boxH < 18 || boxW < 24) continue;
+
+    // Inspect the leftmost character slice where the misread '₹' glyph lives
+    const glyphW = Math.max(10, Math.round(boxW / raw.length * 1.15));
+    const sx = Math.max(0, Math.floor(b.x0));
+    const sy = Math.max(0, Math.floor(b.y0));
+    const sw = Math.min(canvas.width - sx, glyphW);
+    const sh = Math.min(canvas.height - sy, boxH);
+    if (sw < 8 || sh < 16) continue;
+
+    const data = ctx.getImageData(sx, sy, sw, sh).data;
+    // A '₹' glyph has a horizontal MIDDLE bar across 28%–58% height; a digit '7' only has a thin diagonal stroke
+    const yStart = Math.floor(sh * 0.28);
+    const yEnd = Math.floor(sh * 0.58);
+    let maxRowDark = 0;
+    for (let y = yStart; y < yEnd; y++) {
+      let dark = 0;
+      for (let x = 0; x < sw; x++) {
+        const idx = (y * sw + x) * 4;
+        if (data[idx] < 150) dark++;
+      }
+      const ratio = dark / sw;
+      if (ratio > maxRowDark) maxRowDark = ratio;
+    }
+    if (maxRowDark >= 0.48) {
+      const stripped = parseNumberToken(raw.slice(1));
+      if (stripped !== null) return stripped;
+    }
+  }
+  return null;
+}
+
 async function preprocessImageForOcr(file) {
-  if (typeof document === 'undefined') return file;
+  if (typeof document === 'undefined') return { input: file, canvas: null };
   let objectUrl = '';
   try {
     const img = await new Promise((resolve, reject) => {
@@ -311,7 +382,7 @@ async function preprocessImageForOcr(file) {
 
     const srcW = img.naturalWidth || img.width;
     const srcH = img.naturalHeight || img.height;
-    if (!srcW || !srcH) return file;
+    if (!srcW || !srcH) return { input: file, canvas: null };
 
     // Upscale narrow screenshots and cap huge photos for crisp digits + fast OCR
     const scale = srcW < 1200 ? Math.min(2.2, 1400 / srcW) : srcW > 2000 ? 2000 / srcW : 1;
@@ -323,7 +394,7 @@ async function preprocessImageForOcr(file) {
     canvas.width = drawW + pad * 2;
     canvas.height = drawH + pad * 2;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return file;
+    if (!ctx) return { input: file, canvas: null };
 
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -354,9 +425,9 @@ async function preprocessImageForOcr(file) {
     ctx.putImageData(imgData, 0, 0);
 
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
-    return blob || file;
+    return { input: blob || file, canvas };
   } catch {
-    return file;
+    return { input: file, canvas: null };
   } finally {
     if (objectUrl) URL.revokeObjectURL(objectUrl);
   }
@@ -384,14 +455,13 @@ export function parsePaymentReceiptText(rawText, categories = []) {
   const place = extractPlace(text);
   const date = extractDate(text);
   const payment = extractPaymentMode(text);
-  const note = extractRefNote(text);
   const category = guessCategory(place, text, categories);
   return {
     amount,
     place,
     date,
     payment,
-    note,
+    note: '',
     category,
     rawLength: text.trim().length,
   };
@@ -413,7 +483,7 @@ export async function scanPaymentScreenshot(file, categories = [], onProgress = 
   }
 
   onProgress({ label: 'Enhancing screenshot for scanning…', pct: 8 });
-  const prepared = await preprocessImageForOcr(file);
+  const { input: prepared, canvas } = await preprocessImageForOcr(file);
 
   onProgress({ label: 'Loading scanner (first time only)…', pct: 14 });
   if (!cachedTesseract) {
@@ -441,6 +511,11 @@ export async function scanPaymentScreenshot(file, categories = [], onProgress = 
     const result = await worker.recognize(prepared);
     const primaryText = result?.data?.text || '';
     let parsed = parsePaymentReceiptText(primaryText, categories);
+    // Double-check leading '7' with pixel bar detection (catches bold ₹ misread as 7, e.g. ₹195 -> 7195)
+    const pixelFixed = detectRupeeMisreadAsSeven(canvas, result?.data?.words);
+    if (pixelFixed !== null) {
+      parsed.amount = pixelFixed;
+    }
 
     // Retry with sparse-text layout mode when hero bold amount or merchant was missed
     if (parsed.amount === null || !parsed.place) {
@@ -452,14 +527,15 @@ export async function scanPaymentScreenshot(file, categories = [], onProgress = 
         const retryResult = await worker.recognize(prepared);
         const retryText = retryResult?.data?.text || '';
         const retryParsed = parsePaymentReceiptText(retryText, categories);
+        const retryPixelFixed = detectRupeeMisreadAsSeven(canvas, retryResult?.data?.words);
+        if (retryPixelFixed !== null) {
+          retryParsed.amount = retryPixelFixed;
+        }
         if (parsed.amount === null && retryParsed.amount !== null) {
           parsed.amount = retryParsed.amount;
         }
         if (!parsed.place && retryParsed.place) {
           parsed.place = retryParsed.place;
-        }
-        if (!parsed.note && retryParsed.note) {
-          parsed.note = retryParsed.note;
         }
         if (parsed.category === 'other' && retryParsed.category !== 'other') {
           parsed.category = retryParsed.category;
@@ -470,6 +546,7 @@ export async function scanPaymentScreenshot(file, categories = [], onProgress = 
       }
     }
 
+    parsed.note = '';
     onProgress({ label: 'Extracting payment details…', pct: 98 });
     return parsed;
   } finally {
