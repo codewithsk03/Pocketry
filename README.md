@@ -79,10 +79,18 @@ Pocketry/
 └── netlify.toml            # Build, publish (dist/) & functions config
 ```
 
-## Running Tests Locally (Zero `npm install`)
+## Quick Start (Local Development — Zero `npm install`)
 ```bash
+# 1. Start local loopback server at http://127.0.0.1:4173
+node backend/dev-server.js
+
+# 2. Run automated unit tests
 node --test backend/tests/*.test.mjs
+
+# 3. Build production dist/ bundle
+node backend/scripts/build.mjs
 ```
+See [database/ENV_SETUP.md](database/ENV_SETUP.md) for optional Firebase, Gemini, and Upstash Redis environment variable names.
 
 ---
 
