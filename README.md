@@ -26,8 +26,9 @@
 - **Local Persistence:** IndexedDB (per-UID partitioned) + `localStorage` fallback & device-only preferences
 - **Cloud & Backend:** Firebase Authentication, Cloud Firestore (`asia-south1 Mumbai`) with strict CEL Security Rules, Netlify Functions (Node.js ESM)
 - **AI & OCR:** Gemini Interactions API (`gemini-3.8-flash` / `gemini-3.5-flash-lite`, `store: false`) + Tesseract.js v5.1.1 WASM
+- **In-Memory Cache & Rate Limit:** Upstash Redis REST API (optional, fail-open, zero deps — 24h JSON cache-aside + SHA-256 IP rate limiting)
 - **Android Native Wrapper:** Kotlin, Android SDK (API 24–34, zero third-party deps), `WebView`, `AppWidgetProvider`, `RemoteViews`, `SharedPreferences`
-- **CI/CD & Hosting:** Netlify Auto-Deploy + GitHub Actions cloud APK build
+- **CI/CD & Hosting:** Netlify Auto-Deploy + GitHub Actions CI (`node --test`, syntax checks, build verification) + cloud APK builds
 
 ---
 
@@ -44,17 +45,25 @@
 Pocketry/
 ├── frontend/               # Web PWA (HTML, CSS, ES Modules, SVG, SW, icons, _headers)
 ├── backend/
-│   ├── functions/          # Serverless API (scan-receipt.mjs -> Gemini 3.8 Flash)
+│   ├── functions/          # Serverless API (scan-receipt.mjs + lib/redis.mjs)
 │   ├── scripts/build.mjs   # Builds frontend/ -> dist/ & injects Firebase env vars
+│   ├── tests/              # Built-in Node.js unit tests (node --test)
 │   └── dev-server.js       # Local loopback server (127.0.0.1:4173, strict allowlist)
 ├── database/
 │   ├── firestore.rules     # Multi-tenant CEL security rules
-│   └── SCHEMA.md           # Firestore collections & local storage schema
+│   ├── SCHEMA.md           # Firestore, local & Redis key schema
+│   └── ENV_SETUP.md        # Environment variable names reference (no secrets)
 ├── mobile/
 │   └── android/            # Zero-dep Kotlin WebView wrapper + Home Screen Widget APK
-├── .github/workflows/      # Free GitHub Actions cloud APK build pipeline
+├── .github/workflows/      # CI syntax/test workflow + cloud APK build pipeline
+├── CONTRIBUTING.md         # Folder conventions, test commands & security rules
 ├── firebase.json           # Points Firebase CLI to database/firestore.rules
 └── netlify.toml            # Build, publish (dist/) & functions config
+```
+
+## Running Tests Locally (Zero `npm install`)
+```bash
+node --test backend/tests/*.test.mjs
 ```
 
 ---
