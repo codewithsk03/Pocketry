@@ -1,0 +1,7 @@
+[build]
+  command = "node backend/scripts/build.mjs"
+  publish = "dist"
+
+[functions]
+  directory = "backend/functions"
+  node_bundler = "esbuild"

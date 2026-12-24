@@ -39,5 +39,25 @@
 
 ---
 
+## Project Structure
+```text
+Pocketry/
+├── frontend/               # Web PWA (HTML, CSS, ES Modules, SVG, SW, icons, _headers)
+├── backend/
+│   ├── functions/          # Serverless API (scan-receipt.mjs -> Gemini 3.8 Flash)
+│   ├── scripts/build.mjs   # Builds frontend/ -> dist/ & injects Firebase env vars
+│   └── dev-server.js       # Local loopback server (127.0.0.1:4173, strict allowlist)
+├── database/
+│   ├── firestore.rules     # Multi-tenant CEL security rules
+│   └── SCHEMA.md           # Firestore collections & local storage schema
+├── mobile/
+│   └── android/            # Zero-dep Kotlin WebView wrapper + Home Screen Widget APK
+├── .github/workflows/      # Free GitHub Actions cloud APK build pipeline
+├── firebase.json           # Points Firebase CLI to database/firestore.rules
+└── netlify.toml            # Build, publish (dist/) & functions config
+```
+
+---
+
 ## License
 Personal portfolio project. All rights reserved.

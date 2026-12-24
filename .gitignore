@@ -29,8 +29,11 @@ firebase-debug.log*
 firestore-debug.log*
 ui-debug.log*
 emulator-data/
+dist/
 js/firebase-config.js
 js/firebase-config.local.js
+frontend/js/firebase-config.js
+frontend/js/firebase-config.local.js
 
 # Personal backups, exports & local databases
 *backup*.json
@@ -60,6 +63,9 @@ pnpm-debug.log*
 *.swo
 *.orig
 *.zip
+# Local Android SDK pointer
+mobile/android/local.properties
+android/local.properties
 .DS_Store
 Thumbs.db
 desktop.ini
