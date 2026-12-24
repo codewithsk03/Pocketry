@@ -799,6 +799,7 @@ async function scanWithVisionApi(file, categories = [], onProgress = () => {}) {
       body: JSON.stringify({
         imageBase64: payload.base64,
         mimeType: payload.mimeType,
+        todayISO: getTodayISO(),
         categories: categories.slice(0, 40).map((c) => ({ id: c.id, name: c.name })),
       }),
     });
