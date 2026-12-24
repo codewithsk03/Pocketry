@@ -52,9 +52,12 @@ import {
 } from './db.js';
 import {
   clearCloudExpenses,
+  clearPendingQueues,
   friendlyAuthError,
   initCloud,
   isCloudConfigured,
+  markPendingDelete,
+  markPendingUpsert,
   pushCategory,
   pushExpense,
   pushExpensesBatch,
@@ -2029,7 +2032,10 @@ async function handleOcrReviewSubmit(e) {
     .then(() => refreshStorageEstimate())
     .catch(() => {});
   setTimeout(() => mirrorToFallback(state), 0);
-  pushExpense(exp).catch(() => {});
+  markPendingUpsert(exp.id);
+  pushExpense(exp).catch(() => {
+    if (state.cloud.user) showToast('Saved on device — will sync when online');
+  });
 }
 
 async function handleReceiptScan(file, { skipEditor = false } = {}) {
@@ -2218,7 +2224,10 @@ async function handleExpenseSubmit(e) {
       .then(() => refreshStorageEstimate())
       .catch(() => {});
     setTimeout(() => mirrorToFallback(state), 0);
-    pushExpense(itemToSave).catch(() => {});
+    markPendingUpsert(itemToSave.id);
+    pushExpense(itemToSave).catch(() => {
+      if (state.cloud.user) showToast('Saved on device — will sync when online');
+    });
   }
 }
 
@@ -2232,7 +2241,10 @@ async function deleteExpenseWithUndo(id) {
 
   deleteExpenseById(id).catch(() => {});
   setTimeout(() => mirrorToFallback(state), 0);
-  removeExpense(id).catch(() => {});
+  markPendingDelete(id);
+  removeExpense(id).catch(() => {
+    if (state.cloud.user) showToast('Deleted on device — will sync when online');
+  });
 
   showToast(`Deleted "${removed.place}"`, () => {
     state.expenses.push(removed);
@@ -2240,6 +2252,7 @@ async function deleteExpenseWithUndo(id) {
     showToast('Expense restored');
     saveExpense(removed).catch(() => {});
     setTimeout(() => mirrorToFallback(state), 0);
+    markPendingUpsert(removed.id);
     pushExpense(removed).catch(() => {});
   });
 }
@@ -2687,6 +2700,7 @@ function bindEvents() {
         const oldUid = state.cloud.user?.uid;
         await signOutCloud();
         if (oldUid) {
+          clearPendingQueues(oldUid);
           await clearScopeData(oldUid);
         }
         state.cloud.user = null;
@@ -3025,9 +3039,27 @@ function bindEvents() {
     }
     if (needsRender) render();
   };
+  let lastCloudSyncAt = 0;
+  let cloudSyncInFlight = false;
+  const runBackgroundCloudSync = (force = false) => {
+    if (!state.cloud.user || !navigator.onLine || cloudSyncInFlight) return;
+    const nowMs = Date.now();
+    if (!force && nowMs - lastCloudSyncAt < 15000) return;
+    cloudSyncInFlight = true;
+    lastCloudSyncAt = nowMs;
+    syncOwnScopeToCloud(state.expenses, state.categories, state.settings)
+      .catch(() => {})
+      .finally(() => {
+        cloudSyncInFlight = false;
+      });
+  };
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') checkDateRollover();
+    if (document.visibilityState === 'visible') {
+      checkDateRollover();
+      runBackgroundCloudSync(false);
+    }
   });
+  window.addEventListener('online', () => runBackgroundCloudSync(true));
   window.addEventListener('focus', checkDateRollover);
   setInterval(checkDateRollover, 60000);
 
