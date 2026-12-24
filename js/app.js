@@ -1432,7 +1432,7 @@ function renderSettings() {
         <div class="setting-row">
           <div class="setting-info">
             <strong>Today's Spend Widget</strong>
-            <span>Show today's spend floating on screen (this device only). Green &lt; ₹200 · Yellow ₹200–₹300 · Red &gt; ₹300.</span>
+            <span>Show today's spend on screen (this device only).</span>
           </div>
           <div class="setting-control">
             <button type="button" class="btn ${isTodayWidgetEnabled() ? 'btn-secondary' : 'btn-primary'} btn-sm" data-action="toggle-today-widget">
