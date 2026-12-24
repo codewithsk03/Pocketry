@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Pocketry</string>
+    <string name="widget_name">Pocketry Today</string>
+    <string name="widget_today_label">TODAY</string>
+    <string name="widget_description">Shows today\'s total spend on your home screen.</string>
+</resources>
