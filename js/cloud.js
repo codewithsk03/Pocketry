@@ -73,11 +73,31 @@ export function clearPendingDelete(id, uid = currentUser?.uid) {
   if (del.delete(String(id))) writePendingSet('deletes', uid, del);
 }
 
+function hasPendingSettings(uid) {
+  if (!uid) return false;
+  try {
+    return localStorage.getItem(pendingKey('settings', uid)) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function setPendingSettings(pending, uid = currentUser?.uid) {
+  if (!uid) return;
+  try {
+    if (pending) localStorage.setItem(pendingKey('settings', uid), '1');
+    else localStorage.removeItem(pendingKey('settings', uid));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function clearPendingQueues(uid) {
   if (!uid) return;
   try {
     localStorage.removeItem(pendingKey('upserts', uid));
     localStorage.removeItem(pendingKey('deletes', uid));
+    localStorage.removeItem(pendingKey('settings', uid));
   } catch {
     // Ignore storage errors
   }
@@ -485,11 +505,14 @@ export async function removeCategory(id) {
 
 export async function pushSettings(settings) {
   if (!fb || !currentUser) return;
+  const uid = currentUser.uid;
+  setPendingSettings(true, uid);
   const { fsMod, db } = fb;
   await fsMod.setDoc(
-    fsMod.doc(db, 'users', currentUser.uid, 'meta', 'settings'),
+    fsMod.doc(db, 'users', uid, 'meta', 'settings'),
     cleanSettingsDoc(settings),
   );
+  setPendingSettings(false, uid);
 }
 
 export async function clearCloudExpenses() {
@@ -623,11 +646,15 @@ export async function syncOwnScopeToCloud(userExpenses, userCategories, userSett
 
   const settingsRef = fsMod.doc(db, 'users', uid, 'meta', 'settings');
   try {
-    const settingsSnap = await getDocFresh(settingsRef);
-    if (!settingsSnap.exists()) {
+    if (hasPendingSettings(uid)) {
       await pushSettings(userSettings);
     } else {
-      callbacks.onSettingsSnapshot?.(sanitizeSettings(settingsSnap.data()));
+      const settingsSnap = await getDocFresh(settingsRef);
+      if (!settingsSnap.exists()) {
+        await pushSettings(userSettings);
+      } else {
+        callbacks.onSettingsSnapshot?.(sanitizeSettings(settingsSnap.data()));
+      }
     }
   } catch {
     // Non-fatal
