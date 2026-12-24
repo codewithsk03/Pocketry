@@ -16,22 +16,90 @@ let currentUser = null;
 let unsubs = [];
 let callbacks = {};
 let initPromise = null;
+let rulesAllowTime = true; // Auto-falls back to 8-field legacy doc if remote rules don't allow `time` yet
 
-function cleanExpenseDoc(e) {
+function pendingKey(kind, uid) {
+  return `pocketry_pending_${kind}_${uid}`;
+}
+
+function readPendingSet(kind, uid) {
+  if (!uid) return new Set();
+  try {
+    const raw = localStorage.getItem(pendingKey(kind, uid));
+    const arr = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(arr) ? arr.filter((x) => typeof x === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function writePendingSet(kind, uid, set) {
+  if (!uid) return;
+  try {
+    if (set.size === 0) localStorage.removeItem(pendingKey(kind, uid));
+    else localStorage.setItem(pendingKey(kind, uid), JSON.stringify(Array.from(set)));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function markPendingUpsert(id, uid = currentUser?.uid) {
+  if (!uid || !id) return;
+  const up = readPendingSet('upserts', uid);
+  up.add(String(id));
+  writePendingSet('upserts', uid, up);
+  const del = readPendingSet('deletes', uid);
+  if (del.delete(String(id))) writePendingSet('deletes', uid, del);
+}
+
+export function clearPendingUpsert(id, uid = currentUser?.uid) {
+  if (!uid || !id) return;
+  const up = readPendingSet('upserts', uid);
+  if (up.delete(String(id))) writePendingSet('upserts', uid, up);
+}
+
+export function markPendingDelete(id, uid = currentUser?.uid) {
+  if (!uid || !id) return;
+  const del = readPendingSet('deletes', uid);
+  del.add(String(id));
+  writePendingSet('deletes', uid, del);
+  const up = readPendingSet('upserts', uid);
+  if (up.delete(String(id))) writePendingSet('upserts', uid, up);
+}
+
+export function clearPendingDelete(id, uid = currentUser?.uid) {
+  if (!uid || !id) return;
+  const del = readPendingSet('deletes', uid);
+  if (del.delete(String(id))) writePendingSet('deletes', uid, del);
+}
+
+export function clearPendingQueues(uid) {
+  if (!uid) return;
+  try {
+    localStorage.removeItem(pendingKey('upserts', uid));
+    localStorage.removeItem(pendingKey('deletes', uid));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function cleanExpenseDoc(e, includeTime = true) {
   const s = sanitizeExpense(e);
   if (!s) return null;
+  const data = {
+    amount: s.amount,
+    place: s.place,
+    category: s.category,
+    date: s.date,
+    payment: s.payment,
+    note: s.note,
+    createdAt: s.createdAt,
+    updatedAt: s.updatedAt,
+  };
+  if (includeTime) data.time = s.time || '';
   return {
     id: s.id,
-    data: {
-      amount: s.amount,
-      place: s.place,
-      category: s.category,
-      date: s.date,
-      payment: s.payment,
-      note: s.note,
-      createdAt: s.createdAt,
-      updatedAt: s.updatedAt,
-    },
+    data,
   };
 }
 
@@ -327,31 +395,66 @@ export async function signOutCloud() {
 
 export async function pushExpense(expense) {
   if (!fb || !currentUser) return;
-  const clean = cleanExpenseDoc(expense);
-  if (!clean) return;
+  const uid = currentUser.uid;
+  const cleanWithTime = cleanExpenseDoc(expense, rulesAllowTime);
+  if (!cleanWithTime) return;
   const { fsMod, db } = fb;
-  await fsMod.setDoc(fsMod.doc(db, 'users', currentUser.uid, 'expenses', clean.id), clean.data);
+  const ref = fsMod.doc(db, 'users', uid, 'expenses', cleanWithTime.id);
+  try {
+    await fsMod.setDoc(ref, cleanWithTime.data);
+    clearPendingUpsert(cleanWithTime.id, uid);
+  } catch (err) {
+    if (err?.code === 'permission-denied' && rulesAllowTime) {
+      const legacy = cleanExpenseDoc(expense, false);
+      if (legacy) {
+        await fsMod.setDoc(ref, legacy.data);
+        rulesAllowTime = false;
+        clearPendingUpsert(legacy.id, uid);
+        return;
+      }
+    }
+    throw err;
+  }
 }
 
 export async function pushExpensesBatch(expenses) {
   if (!fb || !currentUser || !expenses.length) return;
+  const uid = currentUser.uid;
   const { fsMod, db } = fb;
   const chunkSize = 400;
-  for (let i = 0; i < expenses.length; i += chunkSize) {
+  const writeChunk = async (slice, includeTime) => {
     const batch = fsMod.writeBatch(db);
-    for (const exp of expenses.slice(i, i + chunkSize)) {
-      const clean = cleanExpenseDoc(exp);
+    const ids = [];
+    for (const exp of slice) {
+      const clean = cleanExpenseDoc(exp, includeTime);
       if (!clean) continue;
-      batch.set(fsMod.doc(db, 'users', currentUser.uid, 'expenses', clean.id), clean.data);
+      batch.set(fsMod.doc(db, 'users', uid, 'expenses', clean.id), clean.data);
+      ids.push(clean.id);
     }
     await batch.commit();
+    ids.forEach((id) => clearPendingUpsert(id, uid));
+  };
+  for (let i = 0; i < expenses.length; i += chunkSize) {
+    const slice = expenses.slice(i, i + chunkSize);
+    try {
+      await writeChunk(slice, rulesAllowTime);
+    } catch (err) {
+      if (err?.code === 'permission-denied' && rulesAllowTime) {
+        await writeChunk(slice, false);
+        rulesAllowTime = false;
+      } else {
+        throw err;
+      }
+    }
   }
 }
 
 export async function removeExpense(id) {
   if (!fb || !currentUser || !id) return;
+  const uid = currentUser.uid;
   const { fsMod, db } = fb;
-  await fsMod.deleteDoc(fsMod.doc(db, 'users', currentUser.uid, 'expenses', String(id)));
+  await fsMod.deleteDoc(fsMod.doc(db, 'users', uid, 'expenses', String(id)));
+  clearPendingDelete(String(id), uid);
 }
 
 export async function pushCategory(category, idx = 0) {
@@ -417,9 +520,10 @@ export async function replaceCloudData({ expenses, categories, settings }) {
  * Never reads from guest scope automatically — prevents cross-user leakage on shared devices!
  */
 export async function syncOwnScopeToCloud(userExpenses, userCategories, userSettings) {
-  if (!fb || !currentUser) return { uploaded: 0 };
+  if (!fb || !currentUser) return { uploaded: 0, deleted: 0 };
   const { fsMod, db, auth } = fb;
   const uid = currentUser.uid;
+  rulesAllowTime = true; // Re-probe `time` field support on explicit/reconnect sync
   emitStatus('syncing', { message: '' });
 
   // Refresh auth token before syncing so rules always receive a fresh UID claim
@@ -431,24 +535,107 @@ export async function syncOwnScopeToCloud(userExpenses, userCategories, userSett
     }
   }
 
-  const cloudExpSnap = await fsMod.getDocs(fsMod.collection(db, 'users', uid, 'expenses'));
-  const cloudExpIds = new Set(cloudExpSnap.docs.map((d) => d.id));
-  const missingExps = userExpenses.filter((e) => !cloudExpIds.has(e.id));
-  if (missingExps.length > 0) await pushExpensesBatch(missingExps);
+  const getDocsFresh = (ref) =>
+    typeof fsMod.getDocsFromServer === 'function' ? fsMod.getDocsFromServer(ref) : fsMod.getDocs(ref);
+  const getDocFresh = (ref) =>
+    typeof fsMod.getDocFromServer === 'function' ? fsMod.getDocFromServer(ref) : fsMod.getDoc(ref);
 
-  const cloudCatSnap = await fsMod.getDocs(fsMod.collection(db, 'users', uid, 'categories'));
-  const cloudCatIds = new Set(cloudCatSnap.docs.map((d) => d.id));
-  const missingCats = userCategories.filter((c) => !cloudCatIds.has(c.id));
-  if (missingCats.length > 0) await pushCategoriesBatch(missingCats);
+  const expCol = fsMod.collection(db, 'users', uid, 'expenses');
+  let cloudExpSnap;
+  try {
+    cloudExpSnap = await getDocsFresh(expCol);
+  } catch {
+    cloudExpSnap = await fsMod.getDocs(expCol);
+  }
+  const cloudExpMap = new Map();
+  cloudExpSnap.forEach((d) => {
+    const clean = sanitizeExpense({ id: d.id, ...d.data() });
+    if (clean) cloudExpMap.set(clean.id, clean);
+  });
 
-  const settingsSnap = await fsMod.getDoc(fsMod.doc(db, 'users', uid, 'meta', 'settings'));
-  if (!settingsSnap.exists()) {
-    await pushSettings(userSettings);
+  // 1. Flush genuinely pending local deletes (never resurrect items deleted on another device!)
+  const pendingDeletes = readPendingSet('deletes', uid);
+  let deleted = 0;
+  for (const id of Array.from(pendingDeletes)) {
+    try {
+      if (cloudExpMap.has(id)) {
+        await fsMod.deleteDoc(fsMod.doc(db, 'users', uid, 'expenses', id));
+        cloudExpMap.delete(id);
+        deleted += 1;
+      }
+      clearPendingDelete(id, uid);
+    } catch {
+      // Keep in pendingDeletes to retry on next reconnect
+    }
+  }
+
+  // 2. Flush genuinely pending local creates/edits using Last-Write-Wins (updatedAt)
+  const pendingUpserts = readPendingSet('upserts', uid);
+  const localById = new Map((userExpenses || []).map((e) => [e.id, e]));
+  const toUpload = [];
+  for (const id of Array.from(pendingUpserts)) {
+    const localExp = localById.get(id);
+    if (!localExp) {
+      clearPendingUpsert(id, uid);
+      continue;
+    }
+    const cloudExp = cloudExpMap.get(id);
+    if (!cloudExp || (Number(localExp.updatedAt) || 0) >= (Number(cloudExp.updatedAt) || 0)) {
+      toUpload.push(localExp);
+      cloudExpMap.set(id, localExp);
+    } else {
+      // Server already has a newer edit from another device
+      clearPendingUpsert(id, uid);
+    }
+  }
+  let uploaded = 0;
+  if (toUpload.length > 0) {
+    try {
+      await pushExpensesBatch(toUpload);
+      uploaded = toUpload.length;
+    } catch {
+      // Keep pending flags intact to retry on next reconnect
+    }
+  }
+
+  // 3. Push fresh authoritative expense list to UI + IndexedDB
+  const stillPendingDeletes = readPendingSet('deletes', uid);
+  const mergedExpenses = Array.from(cloudExpMap.values()).filter((e) => !stillPendingDeletes.has(e.id));
+  callbacks.onExpensesSnapshot?.(mergedExpenses, { fromCache: false });
+
+  // 4. Sync fresh categories & settings from server
+  const catCol = fsMod.collection(db, 'users', uid, 'categories');
+  try {
+    const cloudCatSnap = await getDocsFresh(catCol);
+    const cloudCats = [];
+    cloudCatSnap.forEach((d) => {
+      const clean = sanitizeCategory({ id: d.id, ...d.data() });
+      if (clean) cloudCats.push(clean);
+    });
+    if (cloudCats.length === 0 && (userCategories || []).length > 0) {
+      await pushCategoriesBatch(userCategories);
+    } else if (cloudCats.length > 0) {
+      callbacks.onCategoriesSnapshot?.(cloudCats);
+    }
+  } catch {
+    // Non-fatal
+  }
+
+  const settingsRef = fsMod.doc(db, 'users', uid, 'meta', 'settings');
+  try {
+    const settingsSnap = await getDocFresh(settingsRef);
+    if (!settingsSnap.exists()) {
+      await pushSettings(userSettings);
+    } else {
+      callbacks.onSettingsSnapshot?.(sanitizeSettings(settingsSnap.data()));
+    }
+  } catch {
+    // Non-fatal
   }
 
   // Re-attach real-time listeners cleanly so Sync Now always recovers from a stopped listener
   clearListeners();
   attachListeners(uid);
   emitStatus('synced', { message: '' });
-  return { uploaded: missingExps.length };
+  return { uploaded, deleted };
 }
