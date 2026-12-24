@@ -755,13 +755,23 @@ function getTodaySpendTone(amount) {
 }
 
 function renderTodayWidget() {
+  const todayISO = getTodayISO();
+  const todayTotal = sumAmounts(state.expenses.filter((e) => e.date === todayISO));
+  try {
+    window.PocketryAndroid?.updateTodaySpend?.(
+      Number(todayTotal) || 0,
+      String(state.settings.currency || '₹'),
+      Boolean(state.settings.hideAmounts),
+    );
+  } catch {
+    // Ignore outside Android wrapper
+  }
+
   let el = document.getElementById('todaySpendWidget');
   if (!isTodayWidgetEnabled()) {
     if (el) el.remove();
     return;
   }
-  const todayISO = getTodayISO();
-  const todayTotal = sumAmounts(state.expenses.filter((e) => e.date === todayISO));
   const tone = getTodaySpendTone(todayTotal);
 
   if (!el) {
@@ -3212,6 +3222,11 @@ async function init() {
       }
     },
     onSignedOut: async () => {
+      try {
+        window.PocketryAndroid?.clearOnLogout?.();
+      } catch {
+        // Ignore outside Android wrapper
+      }
       if (isCloudConfigured()) {
         resetInMemoryData();
         setActiveScope(null);
