@@ -92,6 +92,15 @@ node backend/scripts/build.mjs
 ```
 See [database/ENV_SETUP.md](database/ENV_SETUP.md) for optional Firebase, Gemini, and Upstash Redis environment variable names.
 
+## Deployment & Roadmap
+- **Web PWA:** Auto-deployed on **Netlify** from `main` via `netlify.toml` (`node backend/scripts/build.mjs` → `dist/`, functions from `backend/functions/`).
+- **Android APK:** Auto-compiled on **GitHub Actions** (`mobile/android/` → `Pocketry-Widget-APK` artifact).
+- **Planned Enhancements:**
+  - Sync optional `Personal Details` profile across devices (`/users/{uid}/meta/profile`)
+  - Play Store-safe `Share-to-Pocketry` (`ACTION_SEND`) receipt import (zero SMS/Notification permissions)
+  - Native Credential Manager Google Sign-In in the Android wrapper
+  - Firebase App Check + Auth JWT verification + month-partitioned Firestore queries at scale
+
 ---
 
 ## License
