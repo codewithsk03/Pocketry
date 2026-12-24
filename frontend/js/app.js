@@ -2012,9 +2012,27 @@ async function handleOcrReviewSubmit(e) {
   }
 
   const ts = Date.now();
-  const createdAt = time ? buildTimestampFromDateTime(date, time, ts) : ts;
-  const exp = { id: uid(), amount, place, category, date, time, payment, note, createdAt, updatedAt: ts };
-  state.expenses.push(exp);
+  const existingId = ($('#expId')?.value || '').trim();
+  const existingIdx = existingId ? state.expenses.findIndex((x) => x.id === existingId) : -1;
+  let exp;
+  if (existingIdx !== -1) {
+    exp = {
+      ...state.expenses[existingIdx],
+      amount,
+      place,
+      category,
+      date,
+      time,
+      payment,
+      note,
+      updatedAt: ts,
+    };
+    state.expenses[existingIdx] = exp;
+  } else {
+    const createdAt = time ? buildTimestampFromDateTime(date, time, ts) : ts;
+    exp = { id: uid(), amount, place, category, date, time, payment, note, createdAt, updatedAt: ts };
+    state.expenses.push(exp);
+  }
 
   const [y, m] = date.split('-').map(Number);
   if (y && m) {
@@ -2026,7 +2044,11 @@ async function handleOcrReviewSubmit(e) {
   closeOcrReviewModal();
   closeExpenseModal();
   render();
-  showToast(`Saved ${formatMoney(amount, state.settings.currency)} at ${place}`);
+  showToast(
+    existingIdx !== -1
+      ? `Updated ${formatMoney(amount, state.settings.currency)} at ${place}`
+      : `Saved ${formatMoney(amount, state.settings.currency)} at ${place}`,
+  );
 
   saveExpense(exp)
     .then(() => refreshStorageEstimate())
