@@ -816,7 +816,10 @@ async function scanWithVisionApi(file, categories = [], onProgress = () => {}) {
       ? d.category
       : (validCatIds.has('other') ? 'other' : (categories[0]?.id || 'other'));
 
-    onProgress({ label: 'Extracted details — please confirm!', pct: 98 });
+    onProgress({
+      label: json.cached ? 'Instant match from cache — please confirm!' : 'Extracted details — please confirm!',
+      pct: 98,
+    });
     return {
       amount: sanitizeAmount(d.amount),
       place: sanitizeString(d.place, 80),
@@ -826,7 +829,7 @@ async function scanWithVisionApi(file, categories = [], onProgress = () => {}) {
       note: '',
       category,
       rawLength: 1,
-      engine: 'vision',
+      engine: json.cached ? 'vision-cache' : 'vision',
     };
   } catch {
     return null;
