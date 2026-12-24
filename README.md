@@ -1,5 +1,10 @@
 # Pocketry
 
+[![CI Syntax & Unit Tests](https://github.com/codewithsk03/Pocketry/actions/workflows/ci.yml/badge.svg)](https://github.com/codewithsk03/Pocketry/actions/workflows/ci.yml)
+[![Build Android Home Widget APK](https://github.com/codewithsk03/Pocketry/actions/workflows/build-android-apk.yml/badge.svg)](https://github.com/codewithsk03/Pocketry/actions/workflows/build-android-apk.yml)
+[![Live Demo](https://img.shields.io/badge/demo-pocketry.netlify.app-2a1f17?style=flat)](https://pocketry.netlify.app/)
+[![Cost](https://img.shields.io/badge/stack-%E2%82%B90%2Fmonth-166534?style=flat)](#tech-stack)
+
 **Pocketry** is a privacy-first, multi-user personal expense tracking platform delivered as both an **installable Progressive Web App (PWA)** and a **~802 KB native Android Home Screen Widget APK** — built with zero frontend frameworks and deployed on a **₹0/month** stack.
 
 - **Live Web App (PWA):** https://pocketry.netlify.app/
