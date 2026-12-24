@@ -26,6 +26,19 @@
 
 ---
 
+## System Architecture
+```mermaid
+flowchart LR
+  Android["Android APK (~802 KB)<br/>WebView + Home Widget"] -->|JS Bridge| PWA["Web PWA<br/>Vanilla ES Modules"]
+  PWA -->|IndexedDB| Local["Per-UID Local Cache"]
+  PWA -->|onSnapshot / LWW| Firebase["Firebase Auth & Firestore<br/>(asia-south1 Mumbai)"]
+  PWA -->|POST Image| Fn["Netlify Function<br/>scan-receipt.mjs"]
+  Fn -->|Rate Limit & Cache| Redis["Upstash Redis<br/>(Optional, Fail-Open)"]
+  Fn -->|store: false| Gemini["Gemini 3.8 Flash<br/>(+ 3.5-flash-lite failover)"]
+```
+
+---
+
 ## Tech Stack
 - **Frontend / PWA:** HTML5, CSS3 (Custom Properties), Vanilla JS (ES Modules), HTML5 Canvas, Inline SVG, Service Worker (`network-first` code, `cache-first` assets), Web App Manifest
 - **Local Persistence:** IndexedDB (per-UID partitioned) + `localStorage` fallback & device-only preferences
