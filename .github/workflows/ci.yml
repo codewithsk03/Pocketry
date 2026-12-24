@@ -1,0 +1,48 @@
+name: CI Syntax & Unit Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Syntax check all JS/MJS modules
+        run: |
+          for file in frontend/sw.js frontend/js/*.js backend/dev-server.js backend/scripts/*.mjs backend/functions/*.mjs backend/functions/lib/*.mjs; do
+            echo "Checking $file"
+            node --check "$file"
+          done
+
+      - name: Run automated unit tests
+        run: node --test backend/tests/*.test.mjs
+
+      - name: Verify frontend build script
+        env:
+          NETLIFY: 'true'
+          FIREBASE_API_KEY: 'ci-placeholder-key'
+          FIREBASE_AUTH_DOMAIN: 'ci.firebaseapp.com'
+          FIREBASE_PROJECT_ID: 'ci-project'
+          FIREBASE_STORAGE_BUCKET: 'ci.firebasestorage.app'
+          FIREBASE_MESSAGING_SENDER_ID: '000000'
+          FIREBASE_APP_ID: '1:000000:web:ci'
+          FIREBASE_MEASUREMENT_ID: 'G-CI'
+        run: |
+          node backend/scripts/build.mjs
+          test -f dist/index.html
+          test -f dist/js/firebase-config.js
+          test -f dist/js/image-editor.js
