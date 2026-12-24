@@ -78,13 +78,16 @@ function sanitizeOutput(raw, allowedCategoryIds) {
   return { amount, place, date, time, payment, category, note: '' };
 }
 
-async function callGemini({ apiKey, model, base64, mimeType, categoriesList }) {
+async function callGemini({ apiKey, model, base64, mimeType, categoriesList, todayISO }) {
   const categoryPrompt = categoriesList.length
     ? categoriesList.map((c) => `${c.id} (${c.name})`).join(', ')
     : 'food, groceries, transport, shopping, bills, rent, health, entertainment, education, chai, other';
+  const todayYear = todayISO.slice(0, 4);
+  const shortYear = todayYear.slice(2);
 
   const prompt = [
     'You are reading an Indian payment screenshot or receipt (e.g. PhonePe, Google Pay, Paytm, super.money, BHIM, Amazon Pay, CRED, Navi, Slice, bank SMS/receipt, printed bill).',
+    `Today's date is ${todayISO} (current year ${todayYear}). If a screenshot shows day and month without a year (e.g. "24 Dec"), ALWAYS use year ${todayYear} — never guess a past year. Treat 2-digit years like '${shortYear} as ${todayYear}.`,
     'Extract ONLY the actual PAYMENT transaction details as JSON:',
     '- amount: exact numeric amount PAID (number, no ₹ symbol or commas). Read every digit carefully (do NOT confuse ₹ with 7, 2 with 3, or 6 with 8). IGNORE cashback, reward, savings, balance, platform fee, GST, discount, network speed, or percentage numbers. Return null if unreadable.',
     '- place: exact merchant, shop, app, or person name paid TO (e.g. "Vishal General Store", "Zomato", "Rahul Sharma"). IGNORE phone status bar, cashback messages, bank names, UPI ref/transaction codes, or "Paid to" prefix. Return "" if unreadable.',
@@ -177,10 +180,15 @@ export default async (req) => {
     .filter((c) => SAFE_ID_RE.test(c.id) && c.name);
   const allowedCategoryIds = new Set(categoriesList.map((c) => c.id));
 
+  const rawToday = String(body?.todayISO || '').trim();
+  const istNow = new Date(Date.now() + 5.5 * 3600 * 1000);
+  const serverTodayISO = istNow.toISOString().slice(0, 10);
+  const todayISO = ISO_DATE_RE.test(rawToday) ? rawToday : serverTodayISO;
+
   let lastStatus = 502;
   for (const model of MODELS) {
     try {
-      const apiRes = await callGemini({ apiKey, model, base64, mimeType, categoriesList });
+      const apiRes = await callGemini({ apiKey, model, base64, mimeType, categoriesList, todayISO });
       lastStatus = apiRes.status;
       if (apiRes.status === 429 || apiRes.status >= 500) {
         continue; // Retry with next lightweight model
