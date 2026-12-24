@@ -2330,6 +2330,7 @@ async function exportFullJSON() {
   state.settings.lastBackupAt = new Date().toISOString();
   await saveSettings(state.settings);
   mirrorToFallback(state);
+  pushSettings(state.settings).catch(() => {});
   if (state.view === 'settings') renderSettings();
   showToast('Full backup downloaded');
 }
@@ -2755,11 +2756,14 @@ function bindEvents() {
         break;
       case 'clear-budget':
         state.settings.monthlyBudget = 0;
-        await saveSettings(state.settings);
-        mirrorToFallback(state);
         closeBudgetModal();
         render();
         showToast('Monthly limit removed');
+        saveSettings(state.settings).catch(() => {});
+        setTimeout(() => mirrorToFallback(state), 0);
+        pushSettings(state.settings).catch(() => {
+          if (state.cloud.user) showToast('Updated on device — will sync when online');
+        });
         break;
       case 'prev-month':
         changeMonth(-1);
