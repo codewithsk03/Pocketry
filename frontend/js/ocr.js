@@ -279,8 +279,8 @@ function extractPlace(text) {
 function extractDate(text) {
   const nowYear = new Date().getFullYear();
 
-  // 1. DD MMM YYYY or DD MMM 'YY (e.g. 21 Dec 2026, 21 December, 2026, 04 Dec '26, 04 Dec 26)
-  const dmyText = /\b(\d{1,2})\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)[a-z]*[,\s']+(\d{4}|\d{2})?\b/i.exec(text);
+  // 1. DD MMM [YYYY/'YY] (e.g. 21 Dec 2026, 21 December, 2026, 04 Dec '26, 23 Dec)
+  const dmyText = /\b(\d{1,2})\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)[a-z]*(?:[,\s']+(\d{4}|\d{2}))?\b/i.exec(text);
   if (dmyText) {
     const day = Number(dmyText[1]);
     const month = MONTHS[dmyText[2].toLowerCase()];
@@ -292,12 +292,15 @@ function extractDate(text) {
     if (candidate) return candidate;
   }
 
-  // 2. MMM DD, YYYY (e.g. Dec 21, 2026)
-  const mdyText = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})[,\s]+(\d{4})?\b/i.exec(text);
+  // 2. MMM DD[, YYYY/'YY] (e.g. Dec 21, 2026, Dec 23)
+  const mdyText = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})(?:[,\s']+(\d{4}|\d{2}))?\b/i.exec(text);
   if (mdyText) {
     const month = MONTHS[mdyText[1].toLowerCase()];
     const day = Number(mdyText[2]);
-    const year = mdyText[3] ? Number(mdyText[3]) : nowYear;
+    let year = nowYear;
+    if (mdyText[3]) {
+      year = mdyText[3].length === 2 ? 2000 + Number(mdyText[3]) : Number(mdyText[3]);
+    }
     const candidate = sanitizeDate(`${year}-${pad2(month)}-${pad2(day)}`);
     if (candidate) return candidate;
   }
