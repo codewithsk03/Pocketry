@@ -31,3 +31,9 @@ Region: `asia-south1 (Mumbai)` · Strict path-based multi-tenant isolation enfor
   - `pocketry_today_widget_enabled` (floating Today's Spend widget per device)
   - `pocketry_perm_camera` / `pocketry_perm_gallery`
   - `pocketry_pending_upserts_<uid>`, `pocketry_pending_deletes_<uid>`, `pocketry_pending_settings_<uid>`
+
+## Backend In-Memory Cache (Upstash Redis — Optional, Fail-Open)
+Configured via `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` (zero raw PII or image bytes stored):
+- `rl:min:<sha256(ip)>:<epochMin>` — Burst rate limit (default `8/min`, TTL `120s`)
+- `rl:day:<sha256(ip)>:<YYYY-MM-DD>` — Daily AI quota guard (default `30/day`, TTL `90000s`)
+- `ocr:v1:<sha256(date|mime|cats|img)>` — Cache-aside extracted JSON only (TTL `86400s` / 24h)
