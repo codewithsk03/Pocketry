@@ -712,14 +712,161 @@ function getGreetingBase() {
   return 'Good evening';
 }
 
+function getFirstName() {
+  const name = state.profile.name || state.cloud.user?.displayName;
+  if (!name) return '';
+  return sanitizeString(String(name).split(' ')[0], 20);
+}
+
 function getGreeting() {
   const base = getGreetingBase();
-  const name = state.profile.name || state.cloud.user?.displayName;
-  if (name) {
-    const first = sanitizeString(name.split(' ')[0], 20);
-    return first ? `${base}, ${first}` : base;
+  const first = getFirstName();
+  return first ? `${base}, ${first}` : base;
+}
+
+// Per-device ONLY flag (never synced to Firestore or shared across Phone/PC)
+const STREAK_WIDGET_KEY = 'pocketry_streak_widget_enabled';
+
+function isStreakWidgetEnabled() {
+  try {
+    return localStorage.getItem(STREAK_WIDGET_KEY) === '1';
+  } catch {
+    return false;
   }
-  return base;
+}
+
+function setStreakWidgetEnabled(enabled) {
+  try {
+    localStorage.setItem(STREAK_WIDGET_KEY, enabled ? '1' : '0');
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function shiftISODate(iso, deltaDays) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
+  if (!m) return '';
+  const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + deltaDays);
+  return `${dt.getFullYear()}-${pad2(dt.getMonth() + 1)}-${pad2(dt.getDate())}`;
+}
+
+function computeExpenseStreak(expenses, todayISO) {
+  const activeDates = new Set();
+  for (const e of expenses || []) {
+    if (e && typeof e.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(e.date)) {
+      activeDates.add(e.date);
+    }
+  }
+  const loggedToday = activeDates.has(todayISO);
+
+  // Current streak: starts from today if logged, otherwise yesterday (keeps streak alive until midnight)
+  let streak = 0;
+  let cursor = loggedToday ? todayISO : shiftISODate(todayISO, -1);
+  while (cursor && activeDates.has(cursor) && streak < 3660) {
+    streak += 1;
+    cursor = shiftISODate(cursor, -1);
+  }
+
+  // Best streak across history
+  let bestStreak = 0;
+  let run = 0;
+  let prev = '';
+  const sortedDates = Array.from(activeDates).sort();
+  for (const d of sortedDates) {
+    run = prev && shiftISODate(prev, 1) === d ? run + 1 : 1;
+    if (run > bestStreak) bestStreak = run;
+    prev = d;
+  }
+
+  // Last 7 days mini-strip ending today
+  const dayLetters = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+  const week = [];
+  for (let i = -6; i <= 0; i += 1) {
+    const iso = shiftISODate(todayISO, i);
+    const parts = iso.split('-');
+    const dow = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2])).getDay();
+    week.push({ iso, label: dayLetters[dow], done: activeDates.has(iso), isToday: i === 0 });
+  }
+
+  return { streak, bestStreak, loggedToday, week };
+}
+
+function getStreakMascotSvg(mood) {
+  if (mood === 'hot') {
+    return `<svg viewBox="0 0 40 40" width="32" height="32" aria-hidden="true">
+      <path d="M21 4c1 5.5 6.8 8.3 8.5 14.5A10.2 10.2 0 1 1 10.2 21c0-4.7 2.8-8.1 5.2-10.3-.2 2.4.7 4 2.2 4.7C17 11.4 18.8 7.6 21 4Z" fill="#f3b64b"/>
+      <path d="M20.5 14.5c.8 3.2 4.2 5 4.2 8.7a4.7 4.7 0 0 1-9.4 0c0-2.6 1.7-4.6 3.1-5.8-.1 1.3.4 2.1 1.2 2.4-.2-2 .2-3.7.9-5.3Z" fill="#fff0bd"/>
+      <circle cx="17.2" cy="24.5" r="1.3" fill="#2a1f17"/>
+      <circle cx="22.8" cy="24.5" r="1.3" fill="#2a1f17"/>
+      <path d="M18.3 27.6q1.7 1.6 3.4 0" fill="none" stroke="#2a1f17" stroke-width="1.3" stroke-linecap="round"/>
+    </svg>`;
+  }
+  if (mood === 'cold') {
+    return `<svg viewBox="0 0 40 40" width="32" height="32" aria-hidden="true">
+      <rect x="8" y="11" width="24" height="21" rx="8" fill="#89beef"/>
+      <rect x="10.5" y="13.5" width="19" height="16" rx="6" fill="#c7e4fb"/>
+      <path d="M14.5 22q1.8 1.4 3.6 0M21.9 22q1.8 1.4 3.6 0" fill="none" stroke="#1b2d42" stroke-width="1.5" stroke-linecap="round"/>
+      <ellipse cx="20" cy="25.5" rx="1.8" ry="1.2" fill="#e8a454"/>
+      <circle cx="10" cy="9" r="1.4" fill="#d9eeff"/>
+      <circle cx="30" cy="8" r="1.8" fill="#d9eeff"/>
+      <circle cx="27" cy="12" r="1" fill="#d9eeff"/>
+    </svg>`;
+  }
+  return `<svg viewBox="0 0 40 40" width="32" height="32" aria-hidden="true">
+    <rect x="8" y="9" width="24" height="22" rx="7" fill="#d4af63"/>
+    <text x="20" y="25" text-anchor="middle" font-size="16" font-weight="800" fill="#2a1f17">₹</text>
+    <circle cx="29" cy="11" r="2.2" fill="#fff7e2"/>
+  </svg>`;
+}
+
+function renderStreakWidget(todayISO, todayTotal) {
+  if (!isStreakWidgetEnabled()) return '';
+  const { streak, bestStreak, loggedToday, week } = computeExpenseStreak(state.expenses, todayISO);
+  const first = getFirstName();
+  const mood = streak === 0 ? 'fresh' : loggedToday ? 'hot' : 'cold';
+  const moodCls = mood === 'cold' ? 'is-cold' : mood === 'fresh' ? 'is-fresh' : '';
+
+  let msg = first ? `Start your streak, ${first}!` : 'Start your tracking streak!';
+  let sub = 'Log 1 expense today to light it up';
+  if (mood === 'hot') {
+    msg = first ? `On fire, ${first}!` : 'Nice work, streak safe!';
+    sub = `Today: ${fmtMoney(todayTotal)} · Keep it going`;
+  } else if (mood === 'cold') {
+    msg = first ? `Don't lose it, ${first}!` : 'Keep your streak alive!';
+    sub = 'Log 1 expense before midnight';
+  }
+
+  const weekHtml = week
+    .map(
+      (d) => `
+      <div class="streak-day ${d.done ? 'is-done' : ''} ${d.isToday ? 'is-today' : ''}" title="${escapeHtml(d.iso)}${d.done ? ' · Logged' : ''}">
+        <span class="streak-dot">${d.done ? '✓' : ''}</span>
+        <span class="streak-day-lbl">${escapeHtml(d.label)}</span>
+      </div>`,
+    )
+    .join('');
+
+  return `
+    <div class="streak-widget ${moodCls}" role="region" aria-label="Daily expense streak widget">
+      <button type="button" class="streak-dismiss-btn" data-action="hide-streak-widget" title="Hide widget on this device" aria-label="Hide streak widget">&times;</button>
+      <div class="streak-widget-top">
+        <div class="streak-mascot">${getStreakMascotSvg(mood)}</div>
+        <div class="streak-widget-body">
+          <div class="streak-count-row">
+            <span class="streak-count">${streak}</span>
+            <span class="streak-unit">day${streak === 1 ? '' : 's'} streak</span>
+            ${bestStreak > streak ? `<span class="streak-best">Best: ${bestStreak}</span>` : ''}
+          </div>
+          <div class="streak-msg">${escapeHtml(msg)}</div>
+          <div class="streak-sub">${escapeHtml(sub)}</div>
+        </div>
+      </div>
+      <div class="streak-widget-bottom">
+        <div class="streak-week">${weekHtml}</div>
+        <button type="button" class="streak-log-btn" data-action="open-add">${loggedToday ? '+ Log More' : '+ Log Today'}</button>
+      </div>
+    </div>
+  `;
 }
 
 function renderHome() {
@@ -860,6 +1007,8 @@ function renderHome() {
           </div>
         </div>
       </div>
+
+      ${renderStreakWidget(todayISO, todayTotal)}
 
       <div class="hero-card ${isOver ? 'over-budget' : ''}">
         ${heroInnerHtml}
@@ -1364,6 +1513,17 @@ function renderSettings() {
           <div class="setting-control">
             <button type="button" class="btn btn-secondary btn-sm" data-action="toggle-theme">
               ${state.settings.theme === 'dark' ? 'Switch to Light' : 'Switch to Dark'}
+            </button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div class="setting-info">
+            <strong>Streak Mini-Widget</strong>
+            <span>Show a daily streak card on Overview (this device only).</span>
+          </div>
+          <div class="setting-control">
+            <button type="button" class="btn ${isStreakWidgetEnabled() ? 'btn-secondary' : 'btn-primary'} btn-sm" data-action="toggle-streak-widget">
+              ${isStreakWidgetEnabled() ? 'Hide Widget' : 'Turn On'}
             </button>
           </div>
         </div>
@@ -2684,6 +2844,19 @@ function bindEvents() {
         mirrorToFallback(state);
         pushSettings(state.settings).catch(() => {});
         if (state.view === 'settings') renderSettings();
+        break;
+      case 'toggle-streak-widget': {
+        const next = !isStreakWidgetEnabled();
+        setStreakWidgetEnabled(next);
+        if (state.view === 'settings') renderSettings();
+        else if (state.view === 'home') renderHome();
+        showToast(next ? 'Streak widget turned on for this device' : 'Streak widget hidden on this device');
+        break;
+      }
+      case 'hide-streak-widget':
+        setStreakWidgetEnabled(false);
+        if (state.view === 'home') renderHome();
+        showToast('Streak widget hidden (turn it on anytime in Settings)');
         break;
       case 'go-view':
         switchView(actEl.dataset.view);
