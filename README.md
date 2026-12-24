@@ -1,22 +1,43 @@
 # Pocketry
 
-**Pocketry** is a personal daily and monthly expense tracking web application (Progressive Web App) designed to make budgeting simple, private, and clear across both mobile and desktop devices.
+**Pocketry** is a privacy-first, multi-user personal expense tracking platform delivered as both an **installable Progressive Web App (PWA)** and a **~802 KB native Android Home Screen Widget APK** — built with zero frontend frameworks and deployed on a **₹0/month** stack.
+
+- **Live Web App (PWA):** https://pocketry.netlify.app/
+- **Android APK (Home Screen Widget):** Available via [GitHub Actions Builds](https://github.com/codewithsk03/Pocketry/actions) *(artifact: `Pocketry-Widget-APK`)*
+
+---
 
 ## Key Features
-- **Monthly Budget Overview:** Track your monthly spending limit, amount spent so far, remaining balance, and daily safe-to-spend guidance at a glance.
-- **Last Month Recap:** Automatically reviews the previous month's target versus actual spend and highlights the **Top 3 biggest spending places**.
-- **Daily Expense Log:** Record expenses by date, amount, merchant/place, category, payment mode (`UPI`, `Cash`, `Card`, `Bank`, `Wallet`), and optional notes — grouped cleanly by day with daily totals.
-- **Custom Categories:** Includes default categories with icons and allows creating or removing custom categories.
-- **Search, Filters & Sorting:** Quickly search by place, note, category, or amount, and filter by category, payment mode, or date.
-- **Spending Insights:** Offline-ready interactive SVG charts including a category breakdown donut chart, daily spending bar chart, top places ranking, payment mode split, and month-over-month comparison.
-- **Multi-User Accounts & Privacy:** Supports Email/Password Sign Up & Log In, Password Reset, and Google Sign-In with strict per-user data isolation in both cloud storage and local browser storage.
-- **Quick Privacy Toggle:** One-tap visibility toggle masks all monetary figures on screen as `••••`.
-- **Light & Dark Themes:** Warm ivory and espresso-gold visual design with a dedicated dark mode and responsive mobile/desktop layout.
-- **Installable PWA & Offline Support:** Works offline with local caching, persistent storage, CSV export, and JSON backup/restore.
+- **Monthly Budget & Hero Card:** Live spent total, monthly limit, remaining balance, safe-to-spend/day guidance, and dynamic time-of-day greeting.
+- **Last Month Recap:** Automatically compares the prior month's budget vs actual spend and highlights the **Top 3 biggest spending merchants**.
+- **Daily Expense Log & Payment Time:** Full Add/Edit/Delete (with Undo toast), actual **payment time** tracking (`HH:MM` stored, `12h AM/PM` shown), same-day sorting, search, category/mode filters, and custom categories.
+- **On-Device Screenshot Editor (Crop & Hide):** 8-handle crop box + **destructive raster redaction brush** to permanently mask UPI IDs, phone numbers, and UTRs *before* scanning.
+- **Hybrid AI Vision + Offline OCR Scanner:** Primary **Gemini 3.8 Flash** receipt extraction via a secure stateless serverless function (`store: false`, auto-failover to `gemini-3.5-flash-lite`) with automatic fallback to on-device **Tesseract.js v5.1.1 WASM**.
+- **Offline SVG Insights Charts:** Hand-written, razor-sharp Pie, Donut, Bar (Daily/Monthly), and Line (Daily/Monthly) charts displaying all **1–31 daily dates** (`8.9 KB raw`, zero charting libraries).
+- **Floating Today's Spend Widget & Native Android Home Widget:** Device-local, color-coded daily spend tile (Green / Yellow / Red) both in-app and pinned directly on the Android home screen via a zero-dependency Kotlin `AppWidgetProvider` + origin-locked JS bridge.
+- **Multi-User Cloud Sync & Offline Resilience:** Firebase Auth (Email/Password + Google OAuth on web) + Cloud Firestore (`asia-south1`) with per-UID IndexedDB partitioning, `getDocsFromServer` fresh pulls, Last-Write-Wins pending sync queue, and optimistic UI updates (**&lt;5 ms** render).
+- **Privacy Mode & Themes:** One-tap `👁` toggle masks every amount as `••••` across charts and widgets; Warm Ivory/Espresso/Gold Light & Dark modes.
+- **Backup & Export:** Prototype-pollution-safe JSON full backup/restore and CSV/Excel export with formula-injection neutralization (CWE-1236).
+
+---
 
 ## Tech Stack
-- **Frontend:** HTML5, CSS3, Vanilla JavaScript (ES Modules)
-- **Visualizations:** Custom inline SVG charts
-- **Offline & Storage:** IndexedDB (per-user partitioned), Service Worker, Web App Manifest
-- **Cloud & Auth Architecture:** Firebase Authentication & Cloud Firestore with strict per-user Security Rules
-- **Security:** Content Security Policy (CSP), HTTP security headers, HTML/CSS/CSV sanitization, prototype-pollution-safe JSON parsing, and strict input validation
+- **Frontend / PWA:** HTML5, CSS3 (Custom Properties), Vanilla JS (ES Modules), HTML5 Canvas, Inline SVG, Service Worker (`network-first` code, `cache-first` assets), Web App Manifest
+- **Local Persistence:** IndexedDB (per-UID partitioned) + `localStorage` fallback & device-only preferences
+- **Cloud & Backend:** Firebase Authentication, Cloud Firestore (`asia-south1 Mumbai`) with strict CEL Security Rules, Netlify Functions (Node.js ESM)
+- **AI & OCR:** Gemini Interactions API (`gemini-3.8-flash` / `gemini-3.5-flash-lite`, `store: false`) + Tesseract.js v5.1.1 WASM
+- **Android Native Wrapper:** Kotlin, Android SDK (API 24–34, zero third-party deps), `WebView`, `AppWidgetProvider`, `RemoteViews`, `SharedPreferences`
+- **CI/CD & Hosting:** Netlify Auto-Deploy + GitHub Actions cloud APK build
+
+---
+
+## Security & Hardening
+- Strict path-isolated **Firestore CEL rules** (`isOwner(uid)`, exact schema allowlists, ReDoS-safe regexes, immutable `createdAt`, default-deny root)
+- Server-only **`GEMINI_API_KEY`** inside Netlify Functions with `POST`-only, `Origin` allowlist, MIME/size/base64 checks, and `store: false`
+- **8 HTTP Security Headers:** Strict CSP (`object-src 'none'`, `frame-ancestors 'none'`, `'wasm-unsafe-eval'` scoped for WASM), `X-Frame-Options: DENY`, `nosniff`, `no-referrer`, `Permissions-Policy`, `COOP: same-origin-allow-popups`, `CORP`, and `HSTS`
+- Full output escaping (`escapeHtml`), prototype-pollution-safe JSON parsing (`safeJsonParse`), CSV formula neutralization, and origin-locked Android `@JavascriptInterface` bridge
+
+---
+
+## License
+Personal portfolio project. All rights reserved.
